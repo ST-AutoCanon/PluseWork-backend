@@ -12,6 +12,8 @@ const {
   formatSystemAccountId,
   isSystemAccountRole,
 } = require("../utils/employeeAccountIdentity");
+const { generateMailboxAddress } = require("../utils/mailboxAddress");
+const mailProvisioningQueries = require("../constants/mailProvisioningQueries");
 
 function selectSendResetEmailFn(orgId) {
   if (String(orgId) === "1") return sendResetEmailMailer;
@@ -291,6 +293,59 @@ async function addFullEmployeeUsingConnection(conn, data, options = {}) {
     }
   }
 
+  const personalEmail = String(data.personal_email || data.email || "")
+    .trim()
+    .toLowerCase();
+  let officialEmail = personalEmail;
+  let officialEmailStatus = "mail_settings_unconfigured";
+  try {
+    const [mailSettings] = await conn.execute(
+      "SELECT mail_domain, email_format FROM organization_mail_settings WHERE org_id = ? LIMIT 1",
+      [resolvedOrg],
+    );
+    const mailConfig = mailSettings[0];
+    if (mailConfig?.mail_domain) {
+      const [[occupied], [aliases], [pending]] = await Promise.all([
+        conn.execute(mailProvisioningQueries.LIST_OCCUPIED_EMAILS, [
+          resolvedOrg,
+        ]),
+        conn.execute(mailProvisioningQueries.LIST_EMAIL_ALIASES),
+        conn.execute(
+          "SELECT requested_email FROM employee_mail_provisioning WHERE status NOT IN ('cancelled', 'unlinked')",
+        ),
+      ]);
+      const used = new Set(
+        [
+          personalEmail,
+          ...occupied.flatMap((row) => [
+            row.email,
+            row.personal_email,
+            row.mailbox_email,
+          ]),
+          ...aliases.map((row) => row.email),
+          ...pending.map((row) => row.requested_email),
+        ]
+          .filter(Boolean)
+          .map((value) => String(value).toLowerCase()),
+      );
+      officialEmail = generateMailboxAddress(
+        {
+          first_name: data.first_name,
+          last_name: data.last_name,
+          employee_id: employeeId,
+        },
+        mailConfig.email_format,
+        mailConfig.mail_domain,
+        used,
+      ).email;
+      officialEmailStatus = "assigned";
+    }
+  } catch (error) {
+    if (error?.code !== "ER_NO_SUCH_TABLE") throw error;
+    officialEmail = personalEmail;
+    officialEmailStatus = "mail_settings_unavailable";
+  }
+
   const password = crypto.randomBytes(8).toString("hex");
   const hash = await bcrypt.hash(password, 10);
 
@@ -300,7 +355,8 @@ async function addFullEmployeeUsingConnection(conn, data, options = {}) {
     data.first_name,
     data.middle_name || null,
     data.last_name,
-    data.email,
+    officialEmail,
+    personalEmail,
     hash,
     data.phone_number || null,
     data.dob || null,
@@ -481,7 +537,14 @@ async function addFullEmployeeUsingConnection(conn, data, options = {}) {
     }
   }
 
-  return { employee_id: eid, tempPassword: password, orgName };
+  return {
+    employee_id: eid,
+    tempPassword: password,
+    orgName,
+    official_email: officialEmail,
+    personal_email: personalEmail,
+    official_email_status: officialEmailStatus,
+  };
 }
 
 exports.addFullEmployee = async (data, options = {}) => {
@@ -518,14 +581,17 @@ exports.addFullEmployee = async (data, options = {}) => {
     try {
       const sendResetEmailFn = selectSendResetEmailFn(data.org_id);
 
+      const resetDestination =
+        res.personal_email || data.personal_email || data.email;
       const mailRes = await sendResetEmailFn(
-        data.email,
+        resetDestination,
         `${data.first_name} ${data.last_name}`,
         {
           inviterName: `${data.inviterName}` || null,
           orgName: res.orgName || null,
           platformName: "PULSEWORK",
           resetTtlHours: 72,
+          loginEmail: res.official_email || data.email,
         },
       );
 
@@ -534,10 +600,11 @@ exports.addFullEmployee = async (data, options = {}) => {
           const tenantConn2 = await tenantPool.getConnection();
           try {
             await tenantConn2.execute(queries.SAVE_RESET_TOKEN, [
-              data.email,
+              res.official_email || data.email,
               mailRes.resetToken,
               mailRes.tokenExpiry,
               data.org_id,
+              res.employee_id,
             ]);
           } finally {
             try {
@@ -567,7 +634,28 @@ exports.addFullEmployee = async (data, options = {}) => {
       console.warn("[addFullEmployee] reset-email failed:", mailErr);
     }
 
-    return { employee_id: res.employee_id };
+    if (!options.deferMailProvisioning) {
+      try {
+        const mailProvisioning = require("./mailProvisioningService");
+        await mailProvisioning.autoProvisionEmployee(
+          data.org_id,
+          res.employee_id,
+          options.initiatedBy || null,
+        );
+      } catch (mailProvisioningError) {
+        console.warn(
+          "[addFullEmployee] automatic mailbox provisioning did not complete:",
+          mailProvisioningError?.code || "PROVISIONING_FAILED",
+        );
+      }
+    }
+
+    return {
+      employee_id: res.employee_id,
+      official_email: res.official_email,
+      personal_email: res.personal_email,
+      official_email_status: res.official_email_status,
+    };
   } catch (err) {
     try {
       await conn.rollback();
@@ -608,6 +696,33 @@ exports.editFullEmployee = async (data) => {
 
     const [existingRows] = await conn.execute(queries.GET_FULL_EMPLOYEE, [eid]);
     const existing = existingRows && existingRows[0] ? existingRows[0] : {};
+
+    try {
+      const [[mailIdentity]] = await conn.execute(
+        queries.GET_EMPLOYEE_MAIL_IDENTITY,
+        [eid],
+      );
+      const requestedEmail = Object.prototype.hasOwnProperty.call(data, "email")
+        ? String(data.email || "")
+            .trim()
+            .toLowerCase()
+        : null;
+      if (
+        Number(mailIdentity?.mail_enabled) === 1 &&
+        requestedEmail &&
+        requestedEmail !==
+          String(mailIdentity.mailbox_email || "").toLowerCase()
+      ) {
+        throw new Error(
+          "An enabled Mailcow mailbox email cannot be changed without an approved mailbox migration.",
+        );
+      }
+    } catch (mailIdentityError) {
+      if (mailIdentityError?.message?.includes("cannot be changed"))
+        throw mailIdentityError;
+      if (mailIdentityError?.code !== "ER_BAD_FIELD_ERROR")
+        throw mailIdentityError;
+    }
 
     const hasKey = (k) => Object.prototype.hasOwnProperty.call(data, k);
 
@@ -1332,20 +1447,22 @@ async function sendResetEmailAndSave(email, name, opts = {}, saveConn = null) {
       try {
         if (saveConn && typeof saveConn.execute === "function") {
           await saveConn.execute(queries.SAVE_RESET_TOKEN, [
-            email,
+            opts.loginEmail || email,
             token,
             expiry,
             providedOrgId,
+            opts.employeeId || null,
           ]);
         } else if (providedOrgId) {
           const tenantPool = await getTenantPoolForOrgId(providedOrgId);
           const tenantConn = await tenantPool.getConnection();
           try {
             await tenantConn.execute(queries.SAVE_RESET_TOKEN, [
-              email,
+              opts.loginEmail || email,
               token,
               expiry,
               providedOrgId,
+              opts.employeeId || null,
             ]);
           } finally {
             try {

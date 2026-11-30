@@ -265,9 +265,7 @@ app.use((req, res, next) => {
 
 app.use((req, res, next) => {
   const origin = req.headers.origin;
-  if (!origin) {
-    res.setHeader("Access-Control-Allow-Origin", "*");
-  } else if (allowedOrigins.includes(origin)) {
+  if (origin && allowedOrigins.includes(origin)) {
     res.setHeader("Access-Control-Allow-Origin", origin);
     res.setHeader("Vary", "Origin");
   }
@@ -305,14 +303,28 @@ app.use((req, res, next) => {
       saveUninitialized: false,
       cookie: {
         httpOnly: true,
-        secure: process.env.NODE_ENV === "production",
-        sameSite: process.env.NODE_ENV === "production" ? "none" : "lax",
+        secure:
+          process.env.SESSION_COOKIE_SECURE === "true" ||
+          process.env.NODE_ENV === "production",
+        sameSite:
+          process.env.SESSION_COOKIE_SAME_SITE ||
+          (process.env.NODE_ENV === "production" ? "none" : "lax"),
         maxAge: 24 * 60 * 60 * 1000,
         path: "/",
       },
     });
 
     app.use(sessionMiddleware);
+    const { initializeMailcowOidc } = require("./oidc/mailcowProvider");
+    try {
+      app.set("mailOidcEnabled", await initializeMailcowOidc(app));
+    } catch (oidcError) {
+      app.set("mailOidcEnabled", false);
+      console.error(
+        "[mail-oidc] Provider disabled during initialization:",
+        oidcError?.message || oidcError,
+      );
+    }
 
     if (AUTH_DIAG_ENABLED) {
       console.info(
@@ -320,9 +332,12 @@ app.use((req, res, next) => {
         JSON.stringify({
           nodeEnv: process.env.NODE_ENV || "not-set",
           sessionCookieName: "sid",
-          sessionCookieSecure: process.env.NODE_ENV === "production",
+          sessionCookieSecure:
+            process.env.SESSION_COOKIE_SECURE === "true" ||
+            process.env.NODE_ENV === "production",
           sessionCookieSameSite:
-            process.env.NODE_ENV === "production" ? "none" : "lax",
+            process.env.SESSION_COOKIE_SAME_SITE ||
+            (process.env.NODE_ENV === "production" ? "none" : "lax"),
           sessionCookieHttpOnly: true,
           sessionStoreType: store?.constructor?.name || "unknown",
           sessionSecretConfigured: Boolean(process.env.SESSION_SECRET),
@@ -519,6 +534,7 @@ app.use((req, res, next) => {
     app.use("/api", payrollTemplateRoutes);
     app.use("/api/salary-prefe", salaryPreferenceRoutes);
     app.use("/api", sidebarRoutes);
+    app.use("/api", require("./routes/mailProvisioningRoutes"));
     app.use("/api", configRoutes);
     app.use("/api/report", reportsRoutes);
     app.use("/api/org", visibilityRoutes);

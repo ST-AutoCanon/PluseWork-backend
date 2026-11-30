@@ -1,40 +1,41 @@
 const bcrypt = require("bcrypt");
-const {
-  verifyResetToken,
-  updateEmployeePassword,
-} = require("../services/resetPasswordService");
+const { resetEmployeePassword } = require("../services/resetPasswordService");
 const ErrorHandler = require("../utils/errorHandler");
 
 exports.resetPassword = async (req, res) => {
   try {
     const { resetToken, newPassword } = req.body;
 
-    if (!resetToken || !newPassword) {
+    if (
+      typeof resetToken !== "string" ||
+      !resetToken ||
+      typeof newPassword !== "string" ||
+      newPassword.length < 8 ||
+      newPassword.length > 128
+    ) {
       return res
         .status(400)
         .json(
           ErrorHandler.generateErrorResponse(
             400,
-            "resetToken and newPassword are required.",
+            "A reset token and a password between 8 and 128 characters are required.",
           ),
         );
     }
 
-    const result = await verifyResetToken(resetToken);
-
-    if (!result) {
+    const hashedPassword = await bcrypt.hash(newPassword, 10);
+    if (!(await bcrypt.compare(newPassword, hashedPassword)))
+      throw new Error("Password hash verification failed.");
+    const result = await resetEmployeePassword(resetToken, hashedPassword);
+    if (!result)
       return res
         .status(400)
         .json(
-          ErrorHandler.generateErrorResponse(400, "Invalid or expired token."),
+          ErrorHandler.generateErrorResponse(
+            400,
+            "Invalid, expired, or already used token.",
+          ),
         );
-    }
-
-    const { email, orgId } = result;
-
-    const hashedPassword = await bcrypt.hash(newPassword, 10);
-
-    await updateEmployeePassword(orgId, email, hashedPassword);
 
     return res
       .status(200)
@@ -45,14 +46,14 @@ exports.resetPassword = async (req, res) => {
         ),
       );
   } catch (error) {
-    console.error("Error resetting password:", error);
+    console.error("Error resetting password:", error?.code || "RESET_FAILED");
 
     return res
       .status(500)
       .json(
         ErrorHandler.generateErrorResponse(
           500,
-          error.message || "An error occurred while resetting your password.",
+          "Password reset could not be completed. Request a new reset link or contact your administrator.",
         ),
       );
   }

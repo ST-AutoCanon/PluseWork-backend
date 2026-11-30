@@ -1596,3 +1596,58 @@ CREATE TABLE work_locations (
     UNIQUE KEY uq_work_location_org_name (org_id, name),
     INDEX idx_work_location_org_status (org_id, status)
 );
+
+CREATE TABLE IF NOT EXISTS organization_mail_settings (
+  org_id INT UNSIGNED NOT NULL PRIMARY KEY,
+  mail_domain VARCHAR(253) NULL,
+  email_format VARCHAR(24) NOT NULL DEFAULT 'first.last',
+  default_quota_mib INT UNSIGNED NOT NULL DEFAULT 1024,
+  mailbox_active TINYINT(1) NOT NULL DEFAULT 1,
+  auto_provision_enabled TINYINT(1) NOT NULL DEFAULT 0,
+  last_connection_test_at DATETIME NULL,
+  last_successful_connection_test_at DATETIME NULL,
+  last_connection_test_status VARCHAR(16) NULL,
+  last_connection_test_message VARCHAR(255) NULL,
+  updated_by VARCHAR(20) NULL,
+  created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  updated_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP
+);
+
+CREATE TABLE IF NOT EXISTS employee_email_aliases (
+  alias_email VARCHAR(254) NOT NULL PRIMARY KEY,
+  employee_id VARCHAR(20) NOT NULL,
+  created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  INDEX idx_employee_email_alias_employee (employee_id)
+);
+
+CREATE TABLE IF NOT EXISTS employee_mail_provisioning (
+  id BIGINT UNSIGNED NOT NULL AUTO_INCREMENT PRIMARY KEY,
+  employee_id VARCHAR(20) NOT NULL,
+  requested_email VARCHAR(254) NOT NULL,
+  previous_hrms_email VARCHAR(254) NULL,
+  status VARCHAR(32) NOT NULL DEFAULT 'queued',
+  attempt_count INT UNSIGNED NOT NULL DEFAULT 0,
+  mailcow_created TINYINT(1) NOT NULL DEFAULT 0,
+  mailcow_http_status SMALLINT UNSIGNED NULL,
+  error_code VARCHAR(80) NULL,
+  error_message VARCHAR(500) NULL,
+  initiated_by VARCHAR(20) NULL,
+  created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  updated_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+  UNIQUE KEY uq_employee_mail_provisioning_employee (employee_id),
+  INDEX idx_employee_mail_provisioning_status (status, updated_at)
+);
+
+CREATE TABLE IF NOT EXISTS employee_mail_provisioning_events (
+  id BIGINT UNSIGNED NOT NULL AUTO_INCREMENT PRIMARY KEY,
+  provisioning_id BIGINT UNSIGNED NOT NULL,
+  operation VARCHAR(40) NOT NULL,
+  requested_email VARCHAR(254) NOT NULL,
+  status VARCHAR(32) NOT NULL,
+  mailcow_http_status SMALLINT UNSIGNED NULL,
+  error_code VARCHAR(80) NULL,
+  safe_message VARCHAR(500) NULL,
+  initiated_by VARCHAR(20) NULL,
+  created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  INDEX idx_employee_mail_provision_events_job (provisioning_id, created_at)
+);

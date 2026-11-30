@@ -60,4 +60,15 @@ function createSessionStore() {
   return initSessionStore().then((r) => r.store);
 }
 
-module.exports = { createSessionStore, _initPromise: initSessionStore };
+function getRedisClient() {
+  if (!redisClient || redisClient.status !== "ready") {
+    throw new Error("Redis session store is not ready");
+  }
+  return redisClient;
+}
+
+module.exports = {
+  createSessionStore,
+  getRedisClient,
+  _initPromise: initSessionStore,
+};

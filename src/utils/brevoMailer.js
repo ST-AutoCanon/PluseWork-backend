@@ -1069,6 +1069,7 @@ async function sendResetEmail(employeeEmail, employeeName, opts = {}) {
 
   const orgName = coerceOptString(opts.orgName);
   const inviterName = coerceOptString(opts.inviterName);
+  const loginEmail = coerceOptString(opts.loginEmail);
   const role = (opts.role || "").toLowerCase();
 
   const expiryMs = Number(resetTtlHours) * 60 * 60 * 1000;
@@ -1165,6 +1166,7 @@ async function sendResetEmail(employeeEmail, employeeName, opts = {}) {
                 <p style="margin:0 0 16px 0;">An administrator account has been created for <strong>${esc(
                   orgName || "",
                 )}</strong> using this email address.</p>
+                ${loginEmail ? `<p>Your official PulseWork login email is <strong>${esc(loginEmail)}</strong>.</p>` : ""}
 
                 <p style="text-align:center;margin:24px 0;">
                   <a href="${resetLink}" style="display:inline-block;padding:12px 20px;border-radius:6px;text-decoration:none;font-weight:600;background:#2563eb;color:#fff;">
@@ -1191,6 +1193,7 @@ ${resetLink}
 
 This link will expire in ${resetTtlHours} hours.
 Login: ${loginUrl}
+${loginEmail ? `Official PulseWork login email: ${loginEmail}` : ""}
 
 If you did not expect this email, contact ${supportEmail}.
 
@@ -1232,6 +1235,7 @@ If you did not expect this email, contact ${supportEmail}.
                   This portal will help you manage your profile, access company information,
                   track attendance, and stay connected with your workplace.
                 </p>
+                ${loginEmail ? `<p>Your official PulseWork login email is <strong>${esc(loginEmail)}</strong>.</p>` : ""}
 
                 <p style="margin:0 0 16px 0;">
                   To get started, please set your password using the button below:
@@ -1280,6 +1284,7 @@ ${resetLink}
 This link will expire in ${resetTtlHours} hours.
 Once completed, you can log in at:
 ${loginUrl}
+${loginEmail ? `Official PulseWork login email: ${loginEmail}` : ""}
 
 If you have any questions during onboarding, please contact ${orgDisplay}'s HR Team.
 For technical support, reach us at ${supportEmail}.

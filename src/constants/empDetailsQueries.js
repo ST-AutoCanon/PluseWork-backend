@@ -18,8 +18,8 @@ module.exports = {
 
   ADD_EMPLOYEE_CORE: `
     INSERT INTO employees (
-      employee_id, suffix, first_name, middle_name, last_name, email, password, phone_number, dob, org_id, status, created_at, updated_at
-    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'Active', NOW(), NOW())
+      employee_id, suffix, first_name, middle_name, last_name, email, personal_email, password, phone_number, dob, org_id, status, created_at, updated_at
+    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'Active', NOW(), NOW())
   `,
 
   UPDATE_EMPLOYEE_CORE: `
@@ -215,6 +215,9 @@ SELECT
   e.middle_name,
   e.last_name,
   e.email,
+  e.mailbox_email,
+  e.mail_enabled,
+  e.mailbox_email_verified,
   DATE_FORMAT(e.dob,'%Y-%m-%d')       AS dob,
   e.phone_number,
 
@@ -325,6 +328,13 @@ SELECT employee_id
  WHERE email = ?
  LIMIT 1
 `,
+  CHECK_PERSONAL_EMAIL: `
+SELECT employee_id FROM employees
+ WHERE LOWER(email) = LOWER(?) OR LOWER(COALESCE(personal_email, '')) = LOWER(?)
+ UNION ALL
+SELECT employee_id FROM employee_email_aliases WHERE LOWER(alias_email) = LOWER(?)
+ LIMIT 1
+`,
   CHECK_PERSONAL_DUP: `
 SELECT employee_id 
   FROM employee_personal 
@@ -348,12 +358,13 @@ SELECT employee_id
 `,
 
   SAVE_RESET_TOKEN: `
-  INSERT INTO password_resets (email, token, expiry_time, org_id) 
-  VALUES (?, ?, ?, ?)
+  INSERT INTO password_resets (email, token, expiry_time, org_id, employee_id)
+  VALUES (?, ?, ?, ?, ?)
  ON DUPLICATE KEY UPDATE 
   token = VALUES(token), 
   expiry_time = VALUES(expiry_time),
-  org_id = VALUES(org_id)
+  org_id = VALUES(org_id),
+  employee_id = VALUES(employee_id)
 `,
 
   SAVE_RESET_TOKEN_MASTER: `
@@ -368,6 +379,9 @@ SELECT employee_id
     e.employee_id,
     CONCAT_WS(' ', e.first_name, e.middle_name, e.last_name) AS name,
     e.email,
+    e.mailbox_email,
+    e.mail_enabled,
+    e.mailbox_email_verified,
     DATE_FORMAT(e.dob, '%Y-%m-%d') AS dob,
     e.phone_number,
     e.status,
@@ -692,6 +706,13 @@ LEFT JOIN (
     UPDATE employees 
     SET password = ? 
     WHERE email = ?;
+  `,
+
+  GET_EMPLOYEE_MAIL_IDENTITY: `
+    SELECT email, mailbox_email, mail_enabled
+    FROM employees
+    WHERE employee_id = ?
+    LIMIT 1
   `,
 
   GET_USER_ROLES: `

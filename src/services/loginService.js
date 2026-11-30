@@ -3,6 +3,8 @@ const queries = require("../constants/loginQueries");
 const moment = require("moment");
 const crypto = require("crypto");
 const { getTenantPool, sanitizeDbName } = require("../db/tenantPoolManager");
+const { mailSubject, isValidMailboxAddress } = require("../oidc/mailIdentity");
+const { mailAccessBlockReason } = require("../utils/mailAccessEligibility");
 
 async function getTenantPoolForOrgId(orgId) {
   if (!orgId) throw new Error("orgId required to get tenant pool");
@@ -62,7 +64,18 @@ class LoginService {
 
     try {
       const tenantPool = await getTenantPoolForOrgId(orgId);
-      const [rows] = await tenantPool.query(queries.GET_USER_BY_EMAIL, [email]);
+      let rows;
+      try {
+        [rows] = await tenantPool.query(queries.GET_USER_BY_EMAIL, [
+          email,
+          email,
+        ]);
+      } catch (lookupError) {
+        if (lookupError?.code !== "ER_NO_SUCH_TABLE") throw lookupError;
+        [rows] = await tenantPool.query(queries.GET_USER_BY_EMAIL_LEGACY, [
+          email,
+        ]);
+      }
       if (rows && rows.length > 0) {
         const user = rows[0];
         user.Org_id = user.Org_id || orgId;
@@ -96,6 +109,121 @@ class LoginService {
     if (!orgId) return null;
     const [rows] = await db.execute(queries.GET_END_DATE, [orgId]);
     return rows && rows.length ? rows[0] : null;
+  }
+
+  static async fetchMailAccount(employeeId, orgId) {
+    if (!employeeId || !orgId) return null;
+    const tenantPool = await getTenantPoolForOrgId(orgId);
+    const [rows] = await tenantPool.query(
+      queries.GET_MAIL_ACCOUNT_BY_EMPLOYEE,
+      [employeeId, orgId],
+    );
+    const account = rows?.[0];
+    if (
+      !account ||
+      account.status !== "Active" ||
+      Number(account.mail_enabled) !== 1 ||
+      Number(account.mailbox_email_verified) !== 1 ||
+      !account.role
+    ) {
+      return null;
+    }
+
+    const mailMenuItem = await this.fetchMailSidebarItem(account.role, orgId);
+    if (!mailMenuItem) return null;
+
+    const email = String(account.mailbox_email || "").trim();
+    if (!isValidMailboxAddress(email)) {
+      return null;
+    }
+
+    if (!account.mail_oidc_sub) {
+      await tenantPool.query(queries.SET_MAIL_OIDC_SUB, [employeeId, orgId]);
+      const [updatedRows] = await tenantPool.query(
+        queries.GET_MAIL_ACCOUNT_BY_EMPLOYEE,
+        [employeeId, orgId],
+      );
+      account.mail_oidc_sub = updatedRows?.[0]?.mail_oidc_sub || null;
+    }
+    if (!account.mail_oidc_sub) return null;
+
+    const organization = await this.fetchOrganizationById(orgId);
+    if (
+      !organization ||
+      (organization.end_date &&
+        moment(organization.end_date).endOf("day").isBefore(moment()))
+    ) {
+      return null;
+    }
+
+    return {
+      sub: mailSubject(orgId, account.mail_oidc_sub),
+      email,
+      name: [account.first_name, account.last_name]
+        .filter(Boolean)
+        .join(" ")
+        .trim(),
+      email_verified: true,
+      role: account.role,
+      menuItem: mailMenuItem,
+    };
+  }
+
+  static async getMailAccessBlockReason(employeeId, orgId) {
+    if (!employeeId || !orgId) return "mail_access_disabled";
+    const tenantPool = await getTenantPoolForOrgId(orgId);
+    const [rows] = await tenantPool.query(
+      queries.GET_MAIL_ACCOUNT_BY_EMPLOYEE,
+      [employeeId, orgId],
+    );
+    const account = rows?.[0];
+    return mailAccessBlockReason(account) || "mail_access_unavailable";
+  }
+
+  static async fetchMailAccountBySub(sub) {
+    const separator = String(sub || "").indexOf(":");
+    if (separator < 1) return null;
+    const orgId = String(sub).slice(0, separator);
+    const uuid = String(sub).slice(separator + 1);
+    if (!/^\d+$/.test(orgId) || !/^[0-9a-f-]{36}$/i.test(uuid)) return null;
+
+    const tenantPool = await getTenantPoolForOrgId(orgId);
+    const [rows] = await tenantPool.query(queries.GET_MAIL_ACCOUNT_BY_SUB, [
+      uuid,
+    ]);
+    const account = rows?.[0];
+    if (
+      !account ||
+      String(account.org_id) !== orgId ||
+      account.status !== "Active" ||
+      Number(account.mail_enabled) !== 1 ||
+      Number(account.mailbox_email_verified) !== 1 ||
+      !account.role
+    )
+      return null;
+
+    const email = String(account.mailbox_email || "").trim();
+    if (!isValidMailboxAddress(email)) return null;
+    const mailMenuItem = await this.fetchMailSidebarItem(account.role, orgId);
+    if (!mailMenuItem) return null;
+    const organization = await this.fetchOrganizationById(orgId);
+    if (
+      !organization ||
+      (organization.end_date &&
+        moment(organization.end_date).endOf("day").isBefore(moment()))
+    )
+      return null;
+    return {
+      sub: mailSubject(orgId, account.mail_oidc_sub),
+      email,
+      name: [account.first_name, account.last_name]
+        .filter(Boolean)
+        .join(" ")
+        .trim(),
+      email_verified: true,
+      role: account.role,
+      menuItem: mailMenuItem,
+    };
   }
 
   static async fetchOrgIdNameList() {
@@ -141,6 +269,15 @@ class LoginService {
       );
       throw new Error("Failed to fetch sidebar menu");
     }
+  }
+
+  static async fetchMailSidebarItem(role, orgId) {
+    if (!role || !orgId) return null;
+    const items = await this.fetchSidebarMenu(role, orgId);
+    const mailItem = items.find(
+      (item) => item.path === "/mail" || item.path === "/Mail",
+    );
+    return mailItem ? { ...mailItem, path: "/mail" } : null;
   }
 
   static async getAttendanceStatusCount(orgId) {
@@ -291,7 +428,7 @@ class LoginService {
 
     return result;
   }
-    static async fetchCommonLoginByEmail(email, orgId) {
+  static async fetchCommonLoginByEmail(email, orgId) {
     if (!email || !orgId) return null;
 
     try {
@@ -305,9 +442,7 @@ class LoginService {
 
       const row = rows[0];
       const isActive =
-        row.is_active === 1 ||
-        row.is_active === true ||
-        row.is_active === "1";
+        row.is_active === 1 || row.is_active === true || row.is_active === "1";
 
       return {
         id: row.id,
