@@ -224,26 +224,27 @@ const createOrganization = async (orgData, sidebarAccess) => {
         tenantConn = await tenantPool.getConnection();
         await tenantConn.beginTransaction();
 
-        await employeeService.addFullEmployeeUsingConnection(
-          tenantConn,
-          {
-            org_id: orgId,
-            first_name: first_name || null,
-            last_name: last_name || null,
-            email: admin_email,
-            phone_number: phone_number || null,
-            dob: dob || null,
-            role: "Admin",
-            aadhaar_number: aadhaar_number || null,
-            pan_number: pan_number || null,
-            employee_type: "Permanent",
-            domain: "ADMIN",
-            position: "Administrator",
-          },
-          {
-            bypassOrgLimit: true,
-          },
-        );
+        const createdAdmin =
+          await employeeService.addFullEmployeeUsingConnection(
+            tenantConn,
+            {
+              org_id: orgId,
+              first_name: first_name || null,
+              last_name: last_name || null,
+              email: admin_email,
+              phone_number: phone_number || null,
+              dob: dob || null,
+              role: "Admin",
+              aadhaar_number: aadhaar_number || null,
+              pan_number: pan_number || null,
+              employee_type: "Permanent",
+              domain: "ADMIN",
+              position: "Administrator",
+            },
+            {
+              bypassOrgLimit: true,
+            },
+          );
 
         await tenantConn.commit();
 
@@ -256,6 +257,8 @@ const createOrganization = async (orgData, sidebarAccess) => {
               orgName: Name,
               platformName: "PULSEWORK",
               org_id: orgId,
+              employeeId: createdAdmin.employee_id,
+              loginEmail: createdAdmin.official_email,
             },
             tenantConn,
           );

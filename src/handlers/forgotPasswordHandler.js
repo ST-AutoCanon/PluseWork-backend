@@ -51,6 +51,8 @@ exports.forgotPassword = async (req, res) => {
     const userName =
       `${employee.first_name || ""} ${employee.last_name || ""}`.trim() ||
       "User";
+    const resetDestination = email;
+    const resetIdentityEmail = employee.email;
 
     if (!orgId) {
       const badReq = ErrorHandler.generateErrorResponse(
@@ -76,7 +78,13 @@ exports.forgotPassword = async (req, res) => {
         const tokenExpiry = new Date(Date.now() + 3 * 24 * 60 * 60 * 1000);
 
         try {
-          await saveResetToken(email, resetToken, tokenExpiry, orgId);
+          await saveResetToken(
+            resetIdentityEmail,
+            resetToken,
+            tokenExpiry,
+            orgId,
+            employee.employee_id,
+          );
           tokenSaved = true;
         } catch (saveErr) {
           console.error("Failed to save reset token for orgId=1:", saveErr);
@@ -137,7 +145,7 @@ info@sukalpatechsolutions.com`;
             },
             to: [
               {
-                email,
+                email: resetDestination,
                 name: userName,
               },
             ],
@@ -155,7 +163,11 @@ info@sukalpatechsolutions.com`;
 
         sendResult = { resetToken, tokenExpiry };
       } else {
-        sendResult = await sendForgotPasswordEmail(email, userName, mailOpts);
+        sendResult = await sendForgotPasswordEmail(
+          resetDestination,
+          userName,
+          mailOpts,
+        );
       }
     } catch (mailErr) {
       console.error(
@@ -181,10 +193,11 @@ info@sukalpatechsolutions.com`;
     if (!tokenSaved) {
       try {
         await saveResetToken(
-          email,
+          resetIdentityEmail,
           sendResult.resetToken,
           sendResult.tokenExpiry,
           orgId,
+          employee.employee_id,
         );
       } catch (saveErr) {
         console.error(

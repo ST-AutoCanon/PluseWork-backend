@@ -804,9 +804,22 @@ const crypto = require("crypto");
 const LoginService = require("../services/loginService");
 const ErrorHandler = require("../utils/errorHandler");
 const { redisClient } = require("../lib/sessionStore");
+const {
+  withoutMailMenuItems,
+  withAuthorizedMailMenuItem,
+} = require("../utils/mailMenu");
 const dotenv = require("dotenv");
 const moment = require("moment");
 dotenv.config();
+
+const isEmployeeMailCandidate = (user) =>
+  Boolean(
+    user &&
+    !user.isCommonLogin &&
+    user.employeeId &&
+    user.orgId &&
+    String(user.role || "").toLowerCase() !== "superadmin",
+  );
 
 class LoginHandler {
   static async login(req, res) {
@@ -1135,8 +1148,13 @@ class LoginHandler {
 
         res.clearCookie("sid", {
           httpOnly: true,
-          sameSite: "lax",
-          secure: process.env.NODE_ENV === "production",
+          sameSite:
+            process.env.SESSION_COOKIE_SAME_SITE ||
+            (process.env.NODE_ENV === "production" ? "none" : "lax"),
+          secure:
+            process.env.SESSION_COOKIE_SECURE === "true" ||
+            process.env.NODE_ENV === "production",
+          path: "/",
         });
 
         return res
@@ -1155,8 +1173,9 @@ class LoginHandler {
 
   static async getSidebar(req, res) {
     try {
-      const role = req.session?.user?.role;
-      const orgId = req.session?.user?.orgId;
+      const user = req.session?.user;
+      const role = user?.role;
+      const orgId = user?.orgId;
 
       if (!role || !orgId) {
         return res
@@ -1165,30 +1184,54 @@ class LoginHandler {
       }
 
       const cacheKey = `sidebar:${role}:${orgId}`;
+      let baseMenu = null;
+      let usedCache = false;
       try {
         if (redisClient && typeof redisClient.get === "function") {
           const cached = await redisClient.get(cacheKey);
           if (cached) {
-            return res.status(200).json({
-              status: "success",
-              code: 200,
-              message: JSON.parse(cached),
-              cached: true,
-            });
+            baseMenu = JSON.parse(cached);
+            usedCache = Array.isArray(baseMenu);
           }
         }
       } catch (cacheErr) {
         console.warn("Sidebar cache read failed:", cacheErr);
       }
 
-      const sidebarMenu =
-        (await LoginService.fetchSidebarMenu(role, orgId)) || [];
+      if (!Array.isArray(baseMenu)) {
+        baseMenu = (await LoginService.fetchSidebarMenu(role, orgId)) || [];
+      }
+      // Cached menu lists are shared by role and organization, so mailbox
+      // eligibility is always checked per employee and Mail is never trusted
+      // from the cached copy.
+      let sidebarMenu = withoutMailMenuItems(baseMenu);
+      if (isEmployeeMailCandidate(user)) {
+        try {
+          const mailAccount = await LoginService.fetchMailAccount(
+            user.employeeId,
+            orgId,
+          );
+          const authorizedMailItem = mailAccount?.menuItem;
+          if (mailAccount && authorizedMailItem) {
+            sidebarMenu = withAuthorizedMailMenuItem(
+              sidebarMenu,
+              authorizedMailItem,
+            );
+          }
+        } catch (mailErr) {
+          // An unapplied tenant mail migration hides Mail without breaking HRMS navigation.
+          console.warn(
+            "Mail sidebar permission unavailable:",
+            mailErr?.message || mailErr,
+          );
+        }
+      }
 
       try {
         if (redisClient && typeof redisClient.set === "function") {
           await redisClient.set(
             cacheKey,
-            JSON.stringify(sidebarMenu),
+            JSON.stringify(withoutMailMenuItems(baseMenu)),
             "EX",
             300,
           );
@@ -1201,12 +1244,63 @@ class LoginHandler {
         status: "success",
         code: 200,
         message: sidebarMenu,
+        cached: usedCache,
       });
     } catch (err) {
       console.error("getSidebar error:", err);
       return res
         .status(500)
         .json(ErrorHandler.generateErrorResponse(500, "Internal server error"));
+    }
+  }
+
+  static async getMailAccess(req, res) {
+    try {
+      const user = req.session?.user;
+      if (!isEmployeeMailCandidate(user)) {
+        return res.status(403).json({
+          status: "error",
+          message: "Mail access is not enabled for this account.",
+        });
+      }
+      const account = await LoginService.fetchMailAccount(
+        user.employeeId,
+        user.orgId,
+      );
+      const menuItem = account?.menuItem;
+      if (!account || !menuItem) {
+        const reason = await LoginService.getMailAccessBlockReason(
+          user.employeeId,
+          user.orgId,
+        );
+        if (reason === "mailbox_verification_required") {
+          return res.status(403).json({
+            status: "error",
+            code: reason,
+            message:
+              "The mailbox is mapped, but mailbox verification is required before Mail access can be enabled.",
+          });
+        }
+        return res.status(403).json({
+          status: "error",
+          code: reason,
+          message: "Mail access is not enabled for this account.",
+        });
+      }
+      return res.status(200).json({
+        status: "success",
+        data: {
+          enabled: true,
+          menuItem,
+          oidcReady: req.app.get("mailOidcEnabled") === true,
+        },
+      });
+    } catch (err) {
+      console.error("getMailAccess error:", err?.message || err);
+      return res.status(503).json({
+        status: "error",
+        message: "Mail access could not be verified.",
+      });
     }
   }
 

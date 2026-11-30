@@ -19,7 +19,15 @@ const getDbPoolForOrgId = async (orgId) => {
 exports.getEmployeeByEmail = async (email, orgId) => {
   try {
     const pool = await getDbPoolForOrgId(orgId);
-    const [rows] = await pool.query(queries.GET_EMPLOYEE_BY_EMAIL, [email]);
+    const [rows] = await pool.query(queries.GET_EMPLOYEE_BY_EMAIL, [
+      email,
+      email,
+      email,
+    ]);
+    if (rows.length > 1)
+      throw new Error(
+        "More than one account matches that email. Contact your administrator.",
+      );
     return rows.length ? rows[0] : null;
   } catch (error) {
     console.error("Error retrieving employee by email:", error);
@@ -30,7 +38,13 @@ exports.getEmployeeByEmail = async (email, orgId) => {
   }
 };
 
-exports.saveResetToken = async (email, resetToken, expiryTime, orgId) => {
+exports.saveResetToken = async (
+  email,
+  resetToken,
+  expiryTime,
+  orgId,
+  employeeId = null,
+) => {
   try {
     const pool = await getDbPoolForOrgId(orgId);
     await pool.query(queries.SAVE_RESET_TOKEN, [
@@ -38,6 +52,7 @@ exports.saveResetToken = async (email, resetToken, expiryTime, orgId) => {
       resetToken,
       expiryTime,
       orgId,
+      employeeId,
     ]);
 
     // Also store a mapping token -> orgId in the master DB so that the reset flow

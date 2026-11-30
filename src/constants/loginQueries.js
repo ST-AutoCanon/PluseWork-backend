@@ -35,7 +35,49 @@ module.exports = {
       ON e.employee_id = pr.employee_id
     LEFT JOIN departments d
       ON pr.department_id = d.id
-    WHERE e.email = ?;
+    WHERE LOWER(e.email) = LOWER(?) OR EXISTS (
+      SELECT 1 FROM employee_email_aliases a
+      WHERE a.employee_id = e.employee_id AND LOWER(a.alias_email) = LOWER(?)
+    );
+  `,
+
+  GET_USER_BY_EMAIL_LEGACY: `
+    SELECT pr.role, e.employee_id, e.org_id,
+      CONCAT(e.first_name, ' ', e.last_name) AS name, p.gender, p.photo_url,
+      e.email, e.password, pr.position, pr.department_id, pr.joining_date,
+      e.status, d.name AS department
+    FROM employees e
+    LEFT JOIN employee_personal p ON e.employee_id = p.employee_id
+    LEFT JOIN employee_professional pr ON e.employee_id = pr.employee_id
+    LEFT JOIN departments d ON pr.department_id = d.id
+    WHERE LOWER(e.email) = LOWER(?);
+  `,
+
+  GET_MAIL_ACCOUNT_BY_EMPLOYEE: `
+    SELECT e.employee_id, e.org_id, e.first_name, e.last_name, e.status,
+           pr.role,
+           e.mail_enabled, e.mailbox_email, e.mailbox_email_verified, e.mail_oidc_sub
+    FROM employees e
+    JOIN employee_professional pr ON pr.employee_id = e.employee_id
+    WHERE e.employee_id = ? AND e.org_id = ?
+    LIMIT 1;
+  `,
+
+  SET_MAIL_OIDC_SUB: `
+    UPDATE employees
+    SET mail_oidc_sub = UUID()
+    WHERE employee_id = ? AND org_id = ?
+      AND mail_enabled = 1 AND mail_oidc_sub IS NULL;
+  `,
+
+  GET_MAIL_ACCOUNT_BY_SUB: `
+    SELECT e.employee_id, e.org_id, e.first_name, e.last_name, e.status,
+           pr.role,
+           e.mail_enabled, e.mailbox_email, e.mailbox_email_verified, e.mail_oidc_sub
+    FROM employees e
+    JOIN employee_professional pr ON pr.employee_id = e.employee_id
+    WHERE e.mail_oidc_sub = ?
+    LIMIT 1;
   `,
 
   GET_END_DATE: `

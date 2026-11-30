@@ -215,9 +215,16 @@ exports.bulkAddEmployees = async (req, res) => {
 
     const promises = employeesData.map((employeeData) => {
       return employeeService
-        .addFullEmployee(employeeData, { bypassOrgLimit: true })
-        .then(() => {
-          results.push({ email: employeeData.email, status: "success" });
+        .addFullEmployee(employeeData, {
+          bypassOrgLimit: true,
+          deferMailProvisioning: true,
+        })
+        .then((createdEmployee) => {
+          results.push({
+            email: employeeData.email,
+            employee_id: createdEmployee?.employee_id,
+            status: "success",
+          });
         })
         .catch((err) => {
           console.error(
@@ -232,6 +239,24 @@ exports.bulkAddEmployees = async (req, res) => {
     });
 
     await Promise.all(promises);
+
+    if (orgId) {
+      const mailProvisioning = require("../services/mailProvisioningService");
+      for (const employee of results) {
+        try {
+          await mailProvisioning.autoProvisionEmployee(
+            orgId,
+            employee.employee_id,
+            req.session?.user?.employeeId || req.session?.user?.id || null,
+          );
+        } catch (error) {
+          console.warn(
+            "[bulkAddEmployees] automatic mailbox provisioning did not complete:",
+            error?.code || "PROVISIONING_FAILED",
+          );
+        }
+      }
+    }
 
     return res
       .status(207)
@@ -286,6 +311,31 @@ exports.createFullEmployee = async (req, res) => {
         );
     }
 
+    const [personalEmailRows] = await tenantDb.execute(
+      queries.CHECK_PERSONAL_EMAIL,
+      [
+        String(data.email || "")
+          .trim()
+          .toLowerCase(),
+        String(data.email || "")
+          .trim()
+          .toLowerCase(),
+        String(data.email || "")
+          .trim()
+          .toLowerCase(),
+      ],
+    );
+    if (personalEmailRows.length) {
+      return res
+        .status(400)
+        .json(
+          ErrorHandler.generateErrorResponse(
+            400,
+            "That personal email is already associated with another employee identity.",
+          ),
+        );
+    }
+
     const [persRows] = await tenantDb.execute(queries.CHECK_PERSONAL_DUP, [
       data.aadhaar_number,
       data.pan_number,
@@ -305,8 +355,13 @@ exports.createFullEmployee = async (req, res) => {
     }
 
     let employee_id;
+    let createdEmployee;
     try {
-      const resObj = await employeeService.addFullEmployee(data);
+      const resObj = await employeeService.addFullEmployee(data, {
+        initiatedBy:
+          req.session?.user?.employeeId || req.session?.user?.id || null,
+      });
+      createdEmployee = resObj;
       employee_id = resObj && resObj.employee_id;
     } catch (svcErr) {
       const msg = svcErr && svcErr.message ? String(svcErr.message) : "";
@@ -326,6 +381,10 @@ exports.createFullEmployee = async (req, res) => {
     return res.status(201).json(
       ErrorHandler.generateSuccessResponse(201, "Employee created.", {
         employee_id,
+        personal_email: createdEmployee?.personal_email || null,
+        official_email: createdEmployee?.official_email || null,
+        official_email_status:
+          createdEmployee?.official_email_status || "unavailable",
       }),
     );
   } catch (err) {

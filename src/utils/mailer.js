@@ -199,7 +199,7 @@ async function sendWithRetries(payload, retries = MAX_RETRIES) {
 
 /* ---------------- RESET EMAIL ---------------- */
 
-async function sendResetEmail(employeeEmail, employeeName) {
+async function sendResetEmail(employeeEmail, employeeName, opts = {}) {
   if (!process.env.BREVO_API_KEY) {
     throw new Error("BREVO_API_KEY not configured");
   }
@@ -211,6 +211,7 @@ async function sendResetEmail(employeeEmail, employeeName) {
   const resetToken = uuidv4();
   const resetLink = `${process.env.FRONTEND_URL}/ResetPassword?token=${resetToken}`;
   const tokenExpiry = new Date(Date.now() + 3 * 24 * 60 * 60 * 1000);
+  const loginEmail = String(opts.loginEmail || "").trim();
 
   const subject = "Welcome to SUKALPA TECH SOLUTIONS – Set Up Your Account";
 
@@ -223,6 +224,7 @@ To activate your account, please reset your password using the link below:
 ${resetLink}
 
 Note: This link will be valid for 3 days. If it expires, you can request a new one from the login page.
+${loginEmail ? `Your official PulseWork login email is: ${loginEmail}` : ""}
 
 "Coming together is a beginning. Keeping together is progress. Working together is success."
 
@@ -242,6 +244,7 @@ info@sukalpatech.com`;
     <p><a href="${resetLink}" style="color: blue; text-decoration: underline; font-weight: bold;">👉 Reset Your Password</a></p>
 
     <p><strong>Note:</strong> This link will be valid for 3 days. If it expires, you can request a new one from the login page.</p>
+    ${loginEmail ? `<p>Your official PulseWork login email is: <strong>${loginEmail}</strong></p>` : ""}
 
     <blockquote style="font-style: italic; color: gray;">
       "Coming together is a beginning. Keeping together is progress. Working together is success."

@@ -5,6 +5,7 @@ const LoginHandler = require("../handlers/loginHandler");
 router.post("/login", LoginHandler.login);
 router.post("/logout", LoginHandler.logout);
 router.get("/sidebar", LoginHandler.getSidebar);
+router.get("/mail/access", LoginHandler.getMailAccess);
 router.get("/salary-ranges", LoginHandler.getSalaryRanges);
 router.get("/attendance-status", LoginHandler.getAttendanceStatusCount);
 router.get("/login-data-count", LoginHandler.getEmployeeLoginDataCount);
