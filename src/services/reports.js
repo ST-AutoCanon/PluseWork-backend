@@ -75,26 +75,34 @@ async function attachLeaveBalanceSummary(rows, getBalancesForEmployee) {
   if (!Array.isArray(rows)) return [];
   if (typeof getBalancesForEmployee !== "function") return rows;
 
-  const balanceCache = new Map();
-  const getBalances = async (employeeId) => {
-    const key = String(employeeId).trim();
-    if (!key || balanceCache.has(key)) return balanceCache.get(key);
-
-    const balances = await getBalancesForEmployee(key);
-    balanceCache.set(key, Array.isArray(balances) ? balances : []);
-    return balanceCache.get(key);
-  };
-
-  return Promise.all(
-    rows.map(async (row) => {
-      const employeeId =
-        row && row.employee_id != null ? String(row.employee_id).trim() : null;
-      const balances = employeeId ? await getBalances(employeeId) : [];
-      const copiedRow = { ...row };
-      copiedRow.leave_balance_summary = formatLeaveBalanceSummary(balances);
-      return copiedRow;
-    }),
+  const employeeIds = Array.from(
+    new Set(
+      rows
+        .map((row) =>
+          row && row.employee_id != null ? String(row.employee_id).trim() : "",
+        )
+        .filter(Boolean),
+    ),
   );
+  const balanceEntries = await utils.mapWithConcurrency(
+    employeeIds,
+    8,
+    async (employeeId) => {
+      const balances = await getBalancesForEmployee(employeeId);
+      return [employeeId, Array.isArray(balances) ? balances : []];
+    },
+  );
+  const balanceByEmployee = new Map(balanceEntries);
+
+  return rows.map((row) => {
+    const employeeId =
+      row && row.employee_id != null ? String(row.employee_id).trim() : "";
+    const copiedRow = { ...row };
+    copiedRow.leave_balance_summary = formatLeaveBalanceSummary(
+      balanceByEmployee.get(employeeId) || [],
+    );
+    return copiedRow;
+  });
 }
 
 const LABEL_OVERRIDES = {
@@ -819,19 +827,8 @@ async function getLeaveRows(
     "preserved_leave_days",
   ];
 
-  const balanceRows = await attachLeaveBalanceSummary(
-    rows,
-    async (employeeId) => {
-      try {
-        return await LeavePolicyService.getLeaveBalance(employeeId, getOrgId());
-      } catch (error) {
-        console.warn(
-          `[getLeaveRows] Unable to calculate leave balances for ${employeeId}:`,
-          error && error.message,
-        );
-        return [];
-      }
-    },
+  const balanceRows = await attachLeaveBalanceSummary(rows, (employeeId) =>
+    LeavePolicyService.getLeaveBalance(employeeId, getOrgId()),
   );
   const projectedRows = filters.keepOnlyFields(
     balanceRows,
