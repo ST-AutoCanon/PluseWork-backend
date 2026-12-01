@@ -173,11 +173,7 @@ async function preview(pool, orgId) {
   ]);
   const used = new Set(
     [
-      ...occupied[0].flatMap((x) => [
-        x.email,
-        x.personal_email,
-        x.mailbox_email,
-      ]),
+      ...occupied[0].flatMap((x) => [x.email, x.mailbox_email]),
       ...aliases[0].map((x) => x.email),
     ]
       .filter(Boolean)
@@ -1004,7 +1000,7 @@ async function autoProvisionEmployee(orgId, employeeId, actor = null) {
   if (!employee || employee.status !== "Active") return { status: "skipped" };
   const used = new Set(
     [
-      ...occupied.flatMap((x) => [x.email, x.personal_email, x.mailbox_email]),
+      ...occupied.flatMap((x) => [x.email, x.mailbox_email]),
       ...aliases.map((x) => x.email),
     ]
       .filter(Boolean)

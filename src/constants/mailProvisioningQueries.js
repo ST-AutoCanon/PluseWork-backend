@@ -80,7 +80,7 @@ module.exports = {
   `,
 
   LIST_OCCUPIED_EMAILS: `
-    SELECT employee_id, email, personal_email, mailbox_email
+    SELECT employee_id, email, mailbox_email
     FROM employees
     WHERE org_id = ?
   `,
@@ -94,7 +94,7 @@ module.exports = {
     SELECT employee_id
     FROM employees
     WHERE org_id = ? AND employee_id <> ?
-      AND (LOWER(email) = LOWER(?) OR LOWER(mailbox_email) = LOWER(?) OR LOWER(personal_email) = LOWER(?))
+      AND (LOWER(email) = LOWER(?) OR LOWER(mailbox_email) = LOWER(?) 
     UNION ALL
     SELECT employee_id
     FROM employee_email_aliases
@@ -205,7 +205,7 @@ module.exports = {
 
   UPDATE_EMPLOYEE_MAIL_IDENTITY: `
     UPDATE employees
-    SET email = ?, personal_email = COALESCE(personal_email, email), mailbox_email = ?, mail_enabled = 1,
+    SET email = ?, mailbox_email = ?, mail_enabled = 1,
         mailbox_email_verified = ?,
         mail_oidc_sub = COALESCE(mail_oidc_sub, UUID())
     WHERE employee_id = ? AND org_id = ? AND status = 'Active'
