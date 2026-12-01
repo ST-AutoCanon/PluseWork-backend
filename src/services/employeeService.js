@@ -293,7 +293,7 @@ async function addFullEmployeeUsingConnection(conn, data, options = {}) {
     }
   }
 
-  const personalEmail = String(data.personal_email || data.email || "")
+  const personalEmail = String(data.email || "")
     .trim()
     .toLowerCase();
   let officialEmail = personalEmail;
@@ -317,11 +317,7 @@ async function addFullEmployeeUsingConnection(conn, data, options = {}) {
       const used = new Set(
         [
           personalEmail,
-          ...occupied.flatMap((row) => [
-            row.email,
-            row.personal_email,
-            row.mailbox_email,
-          ]),
+          ...occupied.flatMap((row) => [row.email, row.mailbox_email]),
           ...aliases.map((row) => row.email),
           ...pending.map((row) => row.requested_email),
         ]
@@ -542,7 +538,6 @@ async function addFullEmployeeUsingConnection(conn, data, options = {}) {
     tempPassword: password,
     orgName,
     official_email: officialEmail,
-    personal_email: personalEmail,
     official_email_status: officialEmailStatus,
   };
 }
@@ -581,8 +576,7 @@ exports.addFullEmployee = async (data, options = {}) => {
     try {
       const sendResetEmailFn = selectSendResetEmailFn(data.org_id);
 
-      const resetDestination =
-        res.personal_email || data.personal_email || data.email;
+      const resetDestination = data.email;
       const mailRes = await sendResetEmailFn(
         resetDestination,
         `${data.first_name} ${data.last_name}`,
@@ -653,7 +647,6 @@ exports.addFullEmployee = async (data, options = {}) => {
     return {
       employee_id: res.employee_id,
       official_email: res.official_email,
-      personal_email: res.personal_email,
       official_email_status: res.official_email_status,
     };
   } catch (err) {

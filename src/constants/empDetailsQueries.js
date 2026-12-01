@@ -18,7 +18,7 @@ module.exports = {
 
   ADD_EMPLOYEE_CORE: `
     INSERT INTO employees (
-      employee_id, suffix, first_name, middle_name, last_name, email, personal_email, password, phone_number, dob, org_id, status, created_at, updated_at
+      employee_id, suffix, first_name, middle_name, last_name, email, password, phone_number, dob, org_id, status, created_at, updated_at
     ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'Active', NOW(), NOW())
   `,
 
@@ -328,13 +328,7 @@ SELECT employee_id
  WHERE email = ?
  LIMIT 1
 `,
-  CHECK_PERSONAL_EMAIL: `
-SELECT employee_id FROM employees
- WHERE LOWER(email) = LOWER(?) OR LOWER(COALESCE(personal_email, '')) = LOWER(?)
- UNION ALL
-SELECT employee_id FROM employee_email_aliases WHERE LOWER(alias_email) = LOWER(?)
- LIMIT 1
-`,
+
   CHECK_PERSONAL_DUP: `
 SELECT employee_id 
   FROM employee_personal 

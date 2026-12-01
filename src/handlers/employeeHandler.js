@@ -311,31 +311,6 @@ exports.createFullEmployee = async (req, res) => {
         );
     }
 
-    const [personalEmailRows] = await tenantDb.execute(
-      queries.CHECK_PERSONAL_EMAIL,
-      [
-        String(data.email || "")
-          .trim()
-          .toLowerCase(),
-        String(data.email || "")
-          .trim()
-          .toLowerCase(),
-        String(data.email || "")
-          .trim()
-          .toLowerCase(),
-      ],
-    );
-    if (personalEmailRows.length) {
-      return res
-        .status(400)
-        .json(
-          ErrorHandler.generateErrorResponse(
-            400,
-            "That personal email is already associated with another employee identity.",
-          ),
-        );
-    }
-
     const [persRows] = await tenantDb.execute(queries.CHECK_PERSONAL_DUP, [
       data.aadhaar_number,
       data.pan_number,
@@ -381,7 +356,6 @@ exports.createFullEmployee = async (req, res) => {
     return res.status(201).json(
       ErrorHandler.generateSuccessResponse(201, "Employee created.", {
         employee_id,
-        personal_email: createdEmployee?.personal_email || null,
         official_email: createdEmployee?.official_email || null,
         official_email_status:
           createdEmployee?.official_email_status || "unavailable",
