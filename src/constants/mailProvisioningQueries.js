@@ -43,6 +43,7 @@ module.exports = {
            e.email, e.status, e.mail_enabled, e.mailbox_email,
            e.mailbox_email_verified, e.mail_oidc_sub, pr.role,
            pr.department_id, d.name AS department,
+           ep.alternate_email AS personal_email,
            p.id AS provisioning_id, p.requested_email AS provisioning_email,
            p.status AS provisioning_status, p.attempt_count,
            p.error_code AS provisioning_error_code,
@@ -51,6 +52,7 @@ module.exports = {
     FROM employees e
     LEFT JOIN employee_professional pr ON pr.employee_id = e.employee_id
     LEFT JOIN departments d ON d.id = pr.department_id
+    LEFT JOIN employee_personal ep ON ep.employee_id = e.employee_id
     LEFT JOIN employee_mail_provisioning p ON p.employee_id = e.employee_id
     WHERE e.org_id = ? AND e.status = 'Active'
       AND e.employee_id > ?
@@ -94,11 +96,18 @@ module.exports = {
     SELECT employee_id
     FROM employees
     WHERE org_id = ? AND employee_id <> ?
-      AND (LOWER(email) = LOWER(?) OR LOWER(mailbox_email) = LOWER(?) 
+      AND (
+        LOWER(email) = LOWER(?)
+        OR LOWER(mailbox_email) = LOWER(?)
+      )
+
     UNION ALL
+
     SELECT employee_id
     FROM employee_email_aliases
-    WHERE employee_id <> ? AND LOWER(alias_email) = LOWER(?)
+    WHERE employee_id <> ?
+      AND LOWER(alias_email) = LOWER(?)
+
     LIMIT 1
   `,
 

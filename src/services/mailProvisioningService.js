@@ -124,11 +124,13 @@ async function listEmployees(pool, orgId) {
         .filter(Boolean)
         .join(" "),
       department: e.department || "",
+      personalEmail: e.personal_email || "",
       hrmsEmail: e.email || "",
       officialEmail: e.email || null,
       email: e.email || "",
       mailboxEmail: e.mailbox_email || null,
       mailbox_email: e.mailbox_email || null,
+      provisioningEmail: e.provisioning_email || "",
       proposedEmail: e.provisioning_email || e.mailbox_email || e.email || "",
       mailEnabled: Number(e.mail_enabled) === 1,
       mail_enabled: Number(e.mail_enabled) === 1,
@@ -322,7 +324,6 @@ async function provisionOne(orgId, employeeId, email, actor) {
     const [owners] = await conn.execute(queries.FIND_EMAIL_OWNER, [
       orgId,
       employeeId,
-      addr,
       addr,
       addr,
       employeeId,
@@ -618,7 +619,6 @@ async function updateProposedEmail(orgId, employeeId, inputEmail, actor) {
     const [owners] = await conn.execute(queries.FIND_EMAIL_OWNER, [
       orgId,
       employeeId,
-      email,
       email,
       email,
       employeeId,

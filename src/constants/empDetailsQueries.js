@@ -19,7 +19,7 @@ module.exports = {
   ADD_EMPLOYEE_CORE: `
     INSERT INTO employees (
       employee_id, suffix, first_name, middle_name, last_name, email, password, phone_number, dob, org_id, status, created_at, updated_at
-    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'Active', NOW(), NOW())
+    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'Active', NOW(), NOW())
   `,
 
   UPDATE_EMPLOYEE_CORE: `
