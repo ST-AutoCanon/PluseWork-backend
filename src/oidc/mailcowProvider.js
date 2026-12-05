@@ -40,7 +40,12 @@ function requiredConfig() {
   if (process.env.OIDC_MAILCOW_AUTO_PROVISION === "true") {
     throw new Error("Automatic mailbox provisioning is deliberately unsupported until approved domain/template rules are implemented");
   }
-  return { issuer: issuer.href.replace(/\/$/, ""), redirectUri: redirectUri.href, jwks, frontend };
+  return {
+  issuer: issuer.href.replace(/\/$/, ""),
+  redirectUri: process.env.OIDC_MAILCOW_REDIRECT_URI.trim(),
+  jwks,
+  frontend
+};
 }
 
 function adapterFactory() {
