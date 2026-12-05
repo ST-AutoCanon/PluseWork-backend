@@ -254,7 +254,31 @@ function coerceToString(val, fallback = null) {
   }
 }
 
+async function mapWithConcurrency(items, concurrency, mapper) {
+  if (!Array.isArray(items) || items.length === 0) return [];
+  if (typeof mapper !== "function") {
+    throw new TypeError("mapper must be a function");
+  }
+
+  const limit = Math.max(1, Math.floor(Number(concurrency) || 1));
+  const results = new Array(items.length);
+  let nextIndex = 0;
+  const workers = Array.from(
+    { length: Math.min(limit, items.length) },
+    async () => {
+      while (nextIndex < items.length) {
+        const index = nextIndex++;
+        results[index] = await mapper(items[index], index);
+      }
+    },
+  );
+
+  await Promise.all(workers);
+  return results;
+}
+
 module.exports = {
   fetchRows,
   coerceToString,
+  mapWithConcurrency,
 };
