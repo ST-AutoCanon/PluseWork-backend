@@ -112,6 +112,8 @@ const officeLocationRoutes = require("./routes/officeLocationRoutes");
 const officeEmployeeRoutes = require("./routes/officeEmployeeRoutes");
 const policiesRoutes = require("./routes/policiesRoutes");
 const commonLoginRoutes = require("./routes/commonLogin");
+const storeRoutes = require("./routes/store.routes");
+const { STORE_UPLOAD_DIR } = require("./constants/storeUploadDirectory");
 
 const employeePoliciesRoutes = require("./routes/employeePoliciesRoutes");
 app.use(express.json());
@@ -529,7 +531,11 @@ app.use((req, res, next) => {
         "[startup] profileMissingNotifier: DB did not become ready — job not scheduled",
       );
     })();
-
+ app.use(
+      "/store-images",
+      express.static(STORE_UPLOAD_DIR),
+      express.static(path.resolve(__dirname, "../storeuploads")),
+    );
     app.use("/api", organizationTableRoutes);
     app.use("/api", payrollTemplateRoutes);
     app.use("/api/salary-prefe", salaryPreferenceRoutes);
@@ -654,6 +660,7 @@ app.use((req, res, next) => {
     app.use("/api/compensations", compensationRoutes);
     app.use("/api/office-locations", officeLocationRoutes);
     app.use("/api/office-location-employees", officeEmployeeRoutes);
+    app.use("/api", storeRoutes);
 
     app.use("/api/policies", employeePoliciesRoutes);
     app.use("/api", policiesRoutes);
