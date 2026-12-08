@@ -352,7 +352,6 @@ async function addFullEmployeeUsingConnection(conn, data, options = {}) {
     data.middle_name || null,
     data.last_name,
     officialEmail,
-    personalEmail,
     hash,
     data.phone_number || null,
     data.dob || null,
