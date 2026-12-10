@@ -1,5 +1,7 @@
 const assetService = require("../services/assetsService");
 
+const VALID_ASSET_STATUSES = ["In Use", "Not Using", "Decommissioned"];
+
 const getOrgIdFromHeaders = (req) => {
   return (
     req.headers.org_id ||
@@ -9,39 +11,59 @@ const getOrgIdFromHeaders = (req) => {
   );
 };
 
+const parseAssignedTo = (value) => {
+  if (typeof value !== "string") return value;
+  try {
+    return JSON.parse(value);
+  } catch {
+    return undefined;
+  }
+};
+
 const addAssetHandler = async (req, res) => {
   const orgId = getOrgIdFromHeaders(req);
-  if (!orgId)
+  if (!orgId) {
     return res.status(400).json({ message: "org_id header is required" });
+  }
 
-  let { assigned_to } = req.body;
-  try {
-    assigned_to =
-      typeof assigned_to === "string" ? JSON.parse(assigned_to) : assigned_to;
-  } catch (err) {
-    console.warn(
-      "Could not parse assigned_to, using as provided:",
-      assigned_to
-    );
+  const body = req.body || {};
+  const {
+    asset_name,
+    configuration,
+    valuation_date,
+    category,
+    sub_category,
+  } = body;
+  const assigned_to = parseAssignedTo(body.assigned_to);
+  const status = VALID_ASSET_STATUSES.includes(body.status)
+    ? body.status
+    : "In Use";
+
+  if (
+    !asset_name ||
+    !category ||
+    (category !== "Others" && !sub_category)
+  ) {
+    return res.status(400).json({ message: "Missing required fields" });
+  }
+
+  if (body.assigned_to !== undefined && assigned_to === undefined) {
+    return res.status(400).json({ message: "assigned_to must be valid JSON" });
+  }
+
+  if (
+    assigned_to !== undefined &&
+    assigned_to !== null &&
+    !Array.isArray(assigned_to) &&
+    typeof assigned_to !== "object"
+  ) {
+    return res
+      .status(400)
+      .json({ message: "assigned_to must be an array or object" });
   }
 
   try {
-    const {
-      asset_name,
-      configuration,
-      valuation_date,
-      category,
-      sub_category,
-    } = req.body;
-    let { status } = req.body;
     const document_path = req.file ? `/uploads/${req.file.filename}` : null;
-
-    const validStatuses = ["In Use", "Not Using", "Decommissioned"];
-    if (!status || !validStatuses.includes(status)) status = "In Use";
-
-    if (!asset_name || !category || (category !== "Others" && !sub_category)) {
-      return res.status(400).json({ message: "Missing required fields" });
-    }
 
     const assetData = {
       asset_name,
@@ -55,7 +77,7 @@ const addAssetHandler = async (req, res) => {
     };
 
     const result = await assetService.addAsset(orgId, assetData);
-    res.status(201).json({
+    return res.status(201).json({
       message: "Asset added successfully",
       asset_id: result.asset_id,
       asset_code: result.asset_code,
@@ -73,7 +95,7 @@ const addAssetHandler = async (req, res) => {
     if (error.message === "Organization not found") {
       return res.status(404).json({ message: "Organization not found" });
     }
-    res.status(500).json({ message: "Failed to add asset" });
+    return res.status(500).json({ message: "Failed to add asset" });
   }
 };
 
@@ -108,9 +130,18 @@ const assignAsset = async (req, res) => {
       returnDate,
       comments,
       status,
+      accessories = [],
     } = req.body;
     if (!assetId || !assignedTo || !startDate || !status) {
       return res.status(400).json({ message: "Missing required fields" });
+    }
+    if (
+      !Array.isArray(accessories) ||
+      accessories.some((accessoryId) => typeof accessoryId !== "string")
+    ) {
+      return res
+        .status(400)
+        .json({ message: "accessories must be an array of IDs" });
     }
 
     const assignedData = {
@@ -120,6 +151,7 @@ const assignAsset = async (req, res) => {
       returnDate: returnDate || null,
       comments: comments || "",
       status,
+      accessories,
     };
 
     const result = await assetService.updateAssignedTo(
@@ -132,6 +164,12 @@ const assignAsset = async (req, res) => {
       return res
         .status(404)
         .json({ message: `Asset not found for ID: ${assetId}` });
+
+    if (result === "invalid_accessories") {
+      return res
+        .status(400)
+        .json({ message: "One or more selected accessories are invalid" });
+    }
 
     const msg =
       result === "updated"
