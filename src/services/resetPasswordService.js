@@ -31,21 +31,18 @@ async function resetEmployeePassword(
       return null;
     }
 
-    let employeeId = token.employee_id;
-    if (!employeeId) {
-      const [matches] = await connection.execute(
-        queries.GET_ACTIVE_EMPLOYEE_BY_EMAIL,
-        [token.email, orgId],
+    const [matches] = await connection.execute(
+      queries.GET_ACTIVE_EMPLOYEE_BY_EMAIL,
+      [token.email, orgId],
+    );
+    if (matches.length !== 1) {
+      const error = new Error(
+        "The reset token does not identify exactly one active employee.",
       );
-      if (matches.length !== 1) {
-        const error = new Error(
-          "The reset token does not identify exactly one active employee.",
-        );
-        error.code = "RESET_EMPLOYEE_NOT_UNIQUE";
-        throw error;
-      }
-      employeeId = matches[0].employee_id;
+      error.code = "RESET_EMPLOYEE_NOT_UNIQUE";
+      throw error;
     }
+    const employeeId = matches[0].employee_id;
     const [update] = await connection.execute(
       queries.UPDATE_EMPLOYEE_PASSWORD,
       [hashedPassword, employeeId, orgId],
