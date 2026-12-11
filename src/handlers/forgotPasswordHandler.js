@@ -83,7 +83,6 @@ exports.forgotPassword = async (req, res) => {
             resetToken,
             tokenExpiry,
             orgId,
-            employee.employee_id,
           );
           tokenSaved = true;
         } catch (saveErr) {
@@ -197,7 +196,6 @@ info@sukalpatechsolutions.com`;
           sendResult.resetToken,
           sendResult.tokenExpiry,
           orgId,
-          employee.employee_id,
         );
       } catch (saveErr) {
         console.error(
