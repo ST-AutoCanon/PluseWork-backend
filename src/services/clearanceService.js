@@ -4,6 +4,48 @@ const Q = require("../constants/clearanceQueries");
 const fs = require('fs');
 const path = require('path');
 
+function addDays(date, days) {
+  const [year, month, day] = String(date).slice(0, 10).split("-").map(Number);
+  const nextDate = new Date(Date.UTC(year, month - 1, day + days));
+  return [
+    nextDate.getUTCFullYear(),
+    String(nextDate.getUTCMonth() + 1).padStart(2, "0"),
+    String(nextDate.getUTCDate()).padStart(2, "0"),
+  ].join("-");
+}
+
+async function getAssetReturnDateWithPool(pool, orgId, exitId) {
+  const [exitRows] = await pool.execute(
+    `SELECT DATE_FORMAT(
+       COALESCE(hr_final_lwd, final_lwd, proposed_lwd),
+       '%Y-%m-%d'
+     ) AS last_working_day
+     FROM employee_exit_requests1
+     WHERE id = ? AND org_id = ? AND final_outcome = 'RESIGNED'`,
+    [exitId, orgId],
+  );
+  const lastWorkingDay = exitRows[0]?.last_working_day;
+  if (!lastWorkingDay) {
+    throw new Error("A finalized resignation with a last working day is required to set the asset return date");
+  }
+
+  let returnDate = addDays(lastWorkingDay, -1);
+  while (true) {
+    const [holidayRows] = await pool.execute(
+      "SELECT 1 FROM holidays WHERE org_id = ? AND `date` = ? LIMIT 1",
+      [orgId, returnDate],
+    );
+    const [year, month, day] = returnDate.split("-").map(Number);
+    const isSunday = new Date(Date.UTC(year, month - 1, day)).getUTCDay() === 0;
+    if (!isSunday && holidayRows.length === 0) return returnDate;
+    returnDate = addDays(returnDate, -1);
+  }
+}
+
+async function getAssetReturnDate(orgId, exitId) {
+  const pool = await getTenantPoolByOrgId(orgId);
+  return getAssetReturnDateWithPool(pool, orgId, exitId);
+}
 
 async function getItems(orgId, exitId) {
   const pool = await getTenantPoolByOrgId(orgId);
@@ -39,6 +81,9 @@ async function getItems(orgId, exitId) {
 
 async function addItem(data) {
   const pool = await getTenantPoolByOrgId(data.orgId);
+  const plannedDate = data.itemType === "ASSET"
+    ? await getAssetReturnDateWithPool(pool, data.orgId, data.exitId)
+    : data.plannedDate || null;
 
   const statusToSave = data.status && ['pending', 'in_progress', 'completed'].includes(data.status) 
     ? data.status 
@@ -50,7 +95,7 @@ async function addItem(data) {
     data.itemType,
     data.title,
     data.description || null,
-    data.plannedDate || null,
+    plannedDate,
     statusToSave,                    // ← Fixed
     data.attachedFiles ? JSON.stringify(data.attachedFiles) : null,
     data.createdBy
@@ -222,6 +267,20 @@ async function finalizeExit(orgId, exitId) {
 
 async function updateItem(orgId, itemId, data) {
   const pool = await getTenantPoolByOrgId(orgId);
+  const [items] = await pool.execute(
+    `SELECT item_type, exit_request_id
+     FROM employee_exit_clearance_items
+     WHERE id = ? AND org_id = ?`,
+    [itemId, orgId],
+  );
+  if (!items.length) throw new Error("Clearance item not found");
+  if (items[0].item_type === "ASSET") {
+    data.planned_date = await getAssetReturnDateWithPool(
+      pool,
+      orgId,
+      items[0].exit_request_id,
+    );
+  }
 
   const updates = [];
   const values = [];
@@ -257,6 +316,7 @@ async function updateItem(orgId, itemId, data) {
 
 module.exports = {
   getItems,
+  getAssetReturnDate,
   addItem,
   updateStatus,
   approveItem,

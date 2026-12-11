@@ -3,13 +3,101 @@
 
 const { getTenantPoolByOrgId } = require("../db/tenantPoolManager"); // ← your connection logic
 const Q = require("../constants/exitQueries");
+const exitNoticeSchemaPromises = new Map();
+
+async function ensureExitNoticePeriodSchema(pool, orgId) {
+  const key = String(orgId);
+  if (!exitNoticeSchemaPromises.has(key)) {
+    exitNoticeSchemaPromises.set(
+      key,
+      pool.query(`
+        CREATE TABLE IF NOT EXISTS exit_notice_period_settings (
+          org_id BIGINT NOT NULL PRIMARY KEY,
+          notice_period_days INT UNSIGNED NOT NULL,
+          created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+          updated_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP
+            ON UPDATE CURRENT_TIMESTAMP
+        )
+      `),
+    );
+  }
+
+  try {
+    await exitNoticeSchemaPromises.get(key);
+  } catch (error) {
+    exitNoticeSchemaPromises.delete(key);
+    throw error;
+  }
+}
+
+async function getDefaultLwdDays(orgId) {
+  const pool = await getTenantPoolByOrgId(orgId);
+  await ensureExitNoticePeriodSchema(pool, orgId);
+  const [rows] = await pool.execute(
+    "SELECT notice_period_days FROM exit_notice_period_settings WHERE org_id = ? LIMIT 1",
+    [orgId],
+  );
+  if (!rows.length) return null;
+
+  const days = Number(rows[0].notice_period_days);
+  if (!Number.isSafeInteger(days) || days < 1 || days > 36500) {
+    throw new Error("The configured default notice period is invalid");
+  }
+  return days;
+}
+
+async function setDefaultLwdDays(orgId, days) {
+  const pool = await getTenantPoolByOrgId(orgId);
+  await ensureExitNoticePeriodSchema(pool, orgId);
+  await pool.execute(
+    `INSERT INTO exit_notice_period_settings (org_id, notice_period_days)
+     VALUES (?, ?)
+     ON DUPLICATE KEY UPDATE notice_period_days = VALUES(notice_period_days)`,
+    [orgId, days],
+  );
+  return days;
+}
+
+async function getNextWorkingLwd(pool, orgId, noticePeriodDays) {
+  const [dateRows] = await pool.execute(
+    "SELECT DATE_FORMAT(DATE_ADD(CURRENT_DATE, INTERVAL ? DAY), '%Y-%m-%d') AS proposed_lwd",
+    [noticePeriodDays],
+  );
+  let proposedLwd = dateRows[0].proposed_lwd;
+
+  while (true) {
+    const [year, month, day] = proposedLwd.split("-").map(Number);
+    const dayOfWeek = new Date(Date.UTC(year, month - 1, day)).getUTCDay();
+    const [holidays] = await pool.execute(
+      "SELECT 1 FROM holidays WHERE org_id = ? AND `date` = ? LIMIT 1",
+      [orgId, proposedLwd],
+    );
+
+    if (dayOfWeek !== 0 && holidays.length === 0) {
+      return proposedLwd;
+    }
+
+    const nextDate = new Date(Date.UTC(year, month - 1, day + 1));
+    proposedLwd = [
+      nextDate.getUTCFullYear(),
+      String(nextDate.getUTCMonth() + 1).padStart(2, "0"),
+      String(nextDate.getUTCDate()).padStart(2, "0"),
+    ].join("-");
+  }
+}
 
 async function applyResignation(data) {
-  const { orgId, employeeId, reason, otherReason, proposedLwd, comment } = data;
+  const { orgId, employeeId, reason, otherReason, comment } = data;
   const pool = await getTenantPoolByOrgId(orgId);
 
   const [rows] = await pool.execute(Q.EXISTS_ACTIVE_REQUEST, [orgId, employeeId]);
   if (rows.length > 0) throw new Error("Active resignation already exists");
+
+  const noticePeriodDays = await getDefaultLwdDays(orgId);
+  if (noticePeriodDays === null) {
+    throw new Error("The organization has not configured a default notice period");
+  }
+  const proposedLwd = await getNextWorkingLwd(pool, orgId, noticePeriodDays);
 
   await pool.execute(Q.INSERT_NEW_REQUEST, [
     orgId, employeeId, reason, otherReason || null, comment || null, proposedLwd
@@ -425,6 +513,8 @@ async function getAllActiveEmployees(orgId) {
 module.exports = {
     directExit,
 
+  getDefaultLwdDays,
+  setDefaultLwdDays,
   applyResignation,
   requestWithdrawal,
   supervisorNormalAction,

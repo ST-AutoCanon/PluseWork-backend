@@ -29,6 +29,8 @@ module.exports = {
 
   // NEW
     getAllActiveEmployees,
+    getDefaultLwdDays,
+    setDefaultLwdDays,
   saveHrFinalEvaluation,
   directExit,
 
@@ -42,14 +44,69 @@ async function applyResignation(req, res) {
   try {
     const orgId = req.headers["x-org-id"];
     const employeeId = req.headers["x-employee-id"];
-    const { reason, otherReason, proposedLwd, comment } = req.body;
+    const { reason, otherReason, comment } = req.body;
 
     const result = await exitService.applyResignation({
-      orgId, employeeId, reason, otherReason, proposedLwd, comment,
+      orgId, employeeId, reason, otherReason, comment,
     });
     res.status(201).json(result);
   } catch (err) {
     res.status(400).json({ success: false, error: err.message });
+  }
+}
+
+async function getDefaultLwdDays(req, res) {
+  try {
+    const sessionUser = req.session?.user;
+    const sessionOrgId = sessionUser?.orgId || sessionUser?.org_id;
+    const requestedOrgId = req.headers["x-org-id"];
+    if (sessionUser && !sessionOrgId) {
+      return res.status(403).json({ success: false, error: "Organization access denied" });
+    }
+    if (sessionOrgId && requestedOrgId && String(requestedOrgId) !== String(sessionOrgId)) {
+      return res.status(403).json({ success: false, error: "Organization access denied" });
+    }
+
+    const orgId = sessionOrgId || requestedOrgId;
+    if (!orgId) {
+      return res.status(400).json({ success: false, error: "Missing orgId" });
+    }
+
+    const days = await exitService.getDefaultLwdDays(orgId);
+    return res.json({ success: true, data: { days } });
+  } catch (err) {
+    console.error("getDefaultLwdDays error:", err);
+    return res.status(500).json({ success: false, error: err.message });
+  }
+}
+
+async function setDefaultLwdDays(req, res) {
+  const sessionUser = req.session?.user;
+  const role = String(sessionUser?.role || "").toLowerCase();
+  if (!["admin", "ceo"].includes(role)) {
+    return res.status(403).json({ success: false, error: "Admin access required" });
+  }
+
+  const sessionOrgId = sessionUser.orgId || sessionUser.org_id;
+  const requestedOrgId = req.headers["x-org-id"];
+  if (!sessionOrgId || (requestedOrgId && String(requestedOrgId) !== String(sessionOrgId))) {
+    return res.status(403).json({ success: false, error: "Organization access denied" });
+  }
+
+  const days = Number(req.body?.days);
+  if (!Number.isSafeInteger(days) || days < 1 || days > 36500) {
+    return res.status(400).json({
+      success: false,
+      error: "Default notice period must be a whole number between 1 and 36500 days",
+    });
+  }
+
+  try {
+    await exitService.setDefaultLwdDays(sessionOrgId, days);
+    return res.json({ success: true, data: { days } });
+  } catch (err) {
+    console.error("setDefaultLwdDays error:", err);
+    return res.status(500).json({ success: false, error: err.message });
   }
 }
 
