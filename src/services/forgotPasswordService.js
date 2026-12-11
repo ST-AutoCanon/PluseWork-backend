@@ -38,13 +38,7 @@ exports.getEmployeeByEmail = async (email, orgId) => {
   }
 };
 
-exports.saveResetToken = async (
-  email,
-  resetToken,
-  expiryTime,
-  orgId,
-  employeeId = null,
-) => {
+exports.saveResetToken = async (email, resetToken, expiryTime, orgId) => {
   try {
     const pool = await getDbPoolForOrgId(orgId);
     await pool.query(queries.SAVE_RESET_TOKEN, [
@@ -52,7 +46,6 @@ exports.saveResetToken = async (
       resetToken,
       expiryTime,
       orgId,
-      employeeId,
     ]);
 
     // Also store a mapping token -> orgId in the master DB so that the reset flow
