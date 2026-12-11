@@ -143,7 +143,10 @@ const addAsset = async (orgId, assetData) => {
       cupboard: "FUR-CUPB",
     };
 
-    const categoryPrefix = categoryPrefixes[sub_category] || "OTHR";
+    const categoryPrefix =
+      category === "Accessories"
+        ? "ACCS"
+        : categoryPrefixes[sub_category] || "OTHR";
 
     const combinedPrefix = `${orgPrefix}-${categoryPrefix}`;
 
@@ -201,6 +204,19 @@ const updateAssignedTo = async (orgId, assetId, assignedTo) => {
   try {
     const tenantPool = await getTenantPoolForOrgId(orgId);
 
+    const accessoryIds = [...new Set(assignedTo.accessories || [])];
+    if (accessoryIds.length > 0) {
+      const placeholders = accessoryIds.map(() => "?").join(", ");
+      const [accessoryRows] = await tenantPool.query(
+        `SELECT asset_id FROM assets
+         WHERE org_id = ? AND category = ? AND asset_id IN (${placeholders})`,
+        [orgId, "Accessories", ...accessoryIds]
+      );
+      if (accessoryRows.length !== accessoryIds.length) {
+        return "invalid_accessories";
+      }
+    }
+
     const [rows] = await tenantPool.query(
       "SELECT assigned_to FROM assets WHERE asset_id = ? AND org_id = ?",
       [assetId, orgId]
@@ -215,16 +231,17 @@ const updateAssignedTo = async (orgId, assetId, assignedTo) => {
     const existingIndex = assignedArray.findIndex(
       (entry) =>
         entry.name === assignedTo.name &&
-        entry.employeeId === assignedTo.employeeId
+        entry.employeeId === assignedTo.employeeId &&
+        !entry.returnDate &&
+        entry.status !== "Returned" &&
+        entry.status !== "Decommissioned"
     );
 
     if (existingIndex !== -1) {
       assignedArray[existingIndex] = {
         ...assignedArray[existingIndex],
-        returnDate:
-          assignedTo.returnDate || assignedArray[existingIndex].returnDate,
-        comments: assignedTo.comments || assignedArray[existingIndex].comments,
-        status: assignedTo.status || assignedArray[existingIndex].status,
+        ...assignedTo,
+        accessories: assignedTo.accessories || accessoryIds,
       };
       const updatedJson = JSON.stringify(assignedArray);
       await tenantPool.query(
