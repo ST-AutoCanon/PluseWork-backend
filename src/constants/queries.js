@@ -7,13 +7,12 @@ module.exports = {
   LIMIT 2;
   `,
   SAVE_RESET_TOKEN: `
-  INSERT INTO password_resets (email, token, expiry_time, org_id, employee_id)
-  VALUES (?, ?, ?, ?, ?)
+  INSERT INTO password_resets (email, token, expiry_time, org_id)
+  VALUES (?, ?, ?, ?)
   ON DUPLICATE KEY UPDATE 
     token = VALUES(token), 
     expiry_time = VALUES(expiry_time),
-    org_id = VALUES(org_id),
-    employee_id = VALUES(employee_id)
+    org_id = VALUES(org_id)
 `,
   SAVE_RESET_TOKEN_MASTER: `
   INSERT INTO password_reset_tokens (token, org_id, created_at)
@@ -22,7 +21,7 @@ module.exports = {
     created_at = VALUES(created_at)
 `,
   VERIFY_RESET_TOKEN: `
-  SELECT email, employee_id
+  SELECT email
   FROM password_resets 
   WHERE token = ? AND org_id = ? AND expiry_time > NOW()
   LIMIT 1 FOR UPDATE;
