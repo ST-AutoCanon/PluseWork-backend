@@ -33,6 +33,8 @@ const upload = multer({
 
 // ===== ROUTES =====
 
+router.get("/:exitId/asset-return-date", h.getAssetReturnDate);
+
 // GET all clearance items for an exit request
 router.get("/:exitId/items", h.getItems);
 

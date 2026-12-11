@@ -85,7 +85,7 @@ CREATE TABLE IF NOT EXISTS employee_professional (
   total_experience_text VARCHAR(50) NULL,
   resume_url VARCHAR(500),
   joining_date DATE,
-  work_location_id INT NULL,
+  work_location_id INT NULL AFTER sub_org_id,
   work_location_detail VARCHAR(255) NULL
 );
 
@@ -268,7 +268,7 @@ CREATE TABLE IF NOT EXISTS chat_rooms (
 
 
 CREATE TABLE `punch_policies` (
-  id bigint unsigned NOT NULL AUTO_INCREMENT PRIMARY KEY,
+  id bigint unsigned NOT NULL AUTO_INCREMENT,
   org_id bigint unsigned NOT NULL,
   policy_name varchar(150) CHARACTER SET utf8mb4 COLLATE utf8mb4_general_ci NOT NULL,
   description varchar(500) CHARACTER SET utf8mb4 COLLATE utf8mb4_general_ci DEFAULT NULL,
@@ -307,7 +307,7 @@ effective_from date NOT NULL,
 
 
 CREATE TABLE `punch_policy_assignments` (
-  id bigint unsigned NOT NULL AUTO_INCREMENT PRIMARY KEY,
+  id bigint unsigned NOT NULL AUTO_INCREMENT,
   policy_id bigint unsigned NOT NULL,
   org_id bigint unsigned NOT NULL,
   assignment_type enum('group','department','employee') CHARACTER SET utf8mb4 COLLATE utf8mb4_general_ci NOT NULL DEFAULT 'group',
@@ -1209,6 +1209,14 @@ CREATE TABLE employee_exit_requests1 (
   KEY idx_hr_pending (`org_id`,`hr_status`)
 ) ;
 
+CREATE TABLE IF NOT EXISTS exit_notice_period_settings (
+  org_id BIGINT NOT NULL PRIMARY KEY,
+  notice_period_days INT UNSIGNED NOT NULL,
+  created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  updated_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP
+    ON UPDATE CURRENT_TIMESTAMP
+);
+
 CREATE TABLE employee_exit_clearance_items (
   id bigint NOT NULL AUTO_INCREMENT,
   org_id bigint NOT NULL,
@@ -1595,59 +1603,4 @@ CREATE TABLE work_locations (
     PRIMARY KEY (id),
     UNIQUE KEY uq_work_location_org_name (org_id, name),
     INDEX idx_work_location_org_status (org_id, status)
-);
-
-CREATE TABLE IF NOT EXISTS organization_mail_settings (
-  org_id INT UNSIGNED NOT NULL PRIMARY KEY,
-  mail_domain VARCHAR(253) NULL,
-  email_format VARCHAR(24) NOT NULL DEFAULT 'first.last',
-  default_quota_mib INT UNSIGNED NOT NULL DEFAULT 1024,
-  mailbox_active TINYINT(1) NOT NULL DEFAULT 1,
-  auto_provision_enabled TINYINT(1) NOT NULL DEFAULT 0,
-  last_connection_test_at DATETIME NULL,
-  last_successful_connection_test_at DATETIME NULL,
-  last_connection_test_status VARCHAR(16) NULL,
-  last_connection_test_message VARCHAR(255) NULL,
-  updated_by VARCHAR(20) NULL,
-  created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
-  updated_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP
-);
-
-CREATE TABLE IF NOT EXISTS employee_email_aliases (
-  alias_email VARCHAR(254) NOT NULL PRIMARY KEY,
-  employee_id VARCHAR(20) NOT NULL,
-  created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
-  INDEX idx_employee_email_alias_employee (employee_id)
-);
-
-CREATE TABLE IF NOT EXISTS employee_mail_provisioning (
-  id BIGINT UNSIGNED NOT NULL AUTO_INCREMENT PRIMARY KEY,
-  employee_id VARCHAR(20) NOT NULL,
-  requested_email VARCHAR(254) NOT NULL,
-  previous_hrms_email VARCHAR(254) NULL,
-  status VARCHAR(32) NOT NULL DEFAULT 'queued',
-  attempt_count INT UNSIGNED NOT NULL DEFAULT 0,
-  mailcow_created TINYINT(1) NOT NULL DEFAULT 0,
-  mailcow_http_status SMALLINT UNSIGNED NULL,
-  error_code VARCHAR(80) NULL,
-  error_message VARCHAR(500) NULL,
-  initiated_by VARCHAR(20) NULL,
-  created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
-  updated_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
-  UNIQUE KEY uq_employee_mail_provisioning_employee (employee_id),
-  INDEX idx_employee_mail_provisioning_status (status, updated_at)
-);
-
-CREATE TABLE IF NOT EXISTS employee_mail_provisioning_events (
-  id BIGINT UNSIGNED NOT NULL AUTO_INCREMENT PRIMARY KEY,
-  provisioning_id BIGINT UNSIGNED NOT NULL,
-  operation VARCHAR(40) NOT NULL,
-  requested_email VARCHAR(254) NOT NULL,
-  status VARCHAR(32) NOT NULL,
-  mailcow_http_status SMALLINT UNSIGNED NULL,
-  error_code VARCHAR(80) NULL,
-  safe_message VARCHAR(500) NULL,
-  initiated_by VARCHAR(20) NULL,
-  created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
-  INDEX idx_employee_mail_provision_events_job (provisioning_id, created_at)
 );

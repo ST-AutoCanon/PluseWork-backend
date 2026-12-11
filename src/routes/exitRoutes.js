@@ -22,12 +22,16 @@ const {
   directExit,
   
   getAllActiveEmployees,
+  getDefaultLwdDays,
+  setDefaultLwdDays,
 } = require("../handlers/exitHandler");
 
 // Employee
 router.post("/apply", applyResignation);
 router.post("/withdraw", requestWithdrawal);
 router.get("/my-active", getMyActive);
+router.get("/default-lwd", getDefaultLwdDays);
+router.put("/default-lwd", setDefaultLwdDays);
 router.get("/my-team/all", getMyTeamAllRequests);      // for supervisors
 router.get("/all", getAllOrgExitRequests);
 // Supervisor
