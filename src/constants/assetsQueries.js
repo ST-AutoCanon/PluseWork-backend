@@ -57,14 +57,18 @@ const GET_ASSIGNED_ASSETS_BY_EMPLOYEE = `
     a.asset_id,
     a.asset_code,
     a.asset_name,
+    a.category,
+    a.sub_category,
     jt.employee_id,
-    jt.status
+    jt.status,
+    jt.start_date AS assigned_date
   FROM assets a
   JOIN JSON_TABLE(
     CAST(a.assigned_to AS JSON),
     '$[*]' COLUMNS (
       employee_id VARCHAR(20) PATH '$.employeeId',
-      status VARCHAR(20) PATH '$.status'
+      status VARCHAR(20) PATH '$.status',
+      start_date VARCHAR(20) PATH '$.startDate'
     )
   ) AS jt
   WHERE JSON_VALID(a.assigned_to)
