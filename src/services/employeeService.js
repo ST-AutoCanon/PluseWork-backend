@@ -593,7 +593,7 @@ exports.addFullEmployee = async (data, options = {}) => {
           const tenantConn2 = await tenantPool.getConnection();
           try {
             await tenantConn2.execute(queries.SAVE_RESET_TOKEN, [
-              data.email,
+              res.official_email || data.email,
               mailRes.resetToken,
               mailRes.tokenExpiry,
               data.org_id,
@@ -1438,7 +1438,7 @@ async function sendResetEmailAndSave(email, name, opts = {}, saveConn = null) {
       try {
         if (saveConn && typeof saveConn.execute === "function") {
           await saveConn.execute(queries.SAVE_RESET_TOKEN, [
-            email,
+            opts.loginEmail || email,
             token,
             expiry,
             providedOrgId,
@@ -1448,7 +1448,7 @@ async function sendResetEmailAndSave(email, name, opts = {}, saveConn = null) {
           const tenantConn = await tenantPool.getConnection();
           try {
             await tenantConn.execute(queries.SAVE_RESET_TOKEN, [
-              email,
+              opts.loginEmail || email,
               token,
               expiry,
               providedOrgId,

@@ -136,6 +136,8 @@ const allowedOrigins = [
 ].filter(Boolean);
 
 const AUTH_DIAG_ENABLED = process.env.AUTH_DIAGNOSTICS === "true";
+const sessionCookieSecure =
+  process.env.NODE_ENV === "production" ? true : "auto";
 
 function isAuthDiagnosticPath(pathname) {
   const p = String(pathname || "").split("?")[0];
@@ -305,9 +307,7 @@ app.use((req, res, next) => {
       saveUninitialized: false,
       cookie: {
         httpOnly: true,
-        secure:
-          process.env.SESSION_COOKIE_SECURE === "true" ||
-          process.env.NODE_ENV === "production",
+        secure: sessionCookieSecure,
         sameSite:
           process.env.SESSION_COOKIE_SAME_SITE ||
           (process.env.NODE_ENV === "production" ? "none" : "lax"),
@@ -334,9 +334,7 @@ app.use((req, res, next) => {
         JSON.stringify({
           nodeEnv: process.env.NODE_ENV || "not-set",
           sessionCookieName: "sid",
-          sessionCookieSecure:
-            process.env.SESSION_COOKIE_SECURE === "true" ||
-            process.env.NODE_ENV === "production",
+          sessionCookieSecure,
           sessionCookieSameSite:
             process.env.SESSION_COOKIE_SAME_SITE ||
             (process.env.NODE_ENV === "production" ? "none" : "lax"),
