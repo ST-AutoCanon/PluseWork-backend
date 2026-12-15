@@ -8,6 +8,7 @@ const xlsx = require("xlsx");
 const XLSX = require("xlsx");
 const db = require("../config");
 const queries = require("../constants/empDetailsQueries");
+const { isSystemAccountRole } = require("../utils/employeeAccountIdentity");
 const {
   getTenantPool,
   sanitizeDbName,
@@ -311,22 +312,21 @@ exports.createFullEmployee = async (req, res) => {
         );
     }
 
-    const [persRows] = await tenantDb.execute(queries.CHECK_PERSONAL_DUP, [
-      data.aadhaar_number,
-      data.pan_number,
-    ]);
-    if (persRows.length) {
-      const dup = persRows[0];
-      const field =
-        dup.aadhaar_number === data.aadhaar_number ? "Aadhaar" : "PAN";
-      return res
-        .status(400)
-        .json(
-          ErrorHandler.generateErrorResponse(
-            400,
-            `Aadhaar/PAN number already exists.`,
-          ),
-        );
+    if (!isSystemAccountRole(data.role)) {
+      const [persRows] = await tenantDb.execute(queries.CHECK_PERSONAL_DUP, [
+        data.aadhaar_number,
+        data.pan_number,
+      ]);
+      if (persRows.length) {
+        return res
+          .status(400)
+          .json(
+            ErrorHandler.generateErrorResponse(
+              400,
+              "Aadhaar/PAN number already exists.",
+            ),
+          );
+      }
     }
 
     let employee_id;
