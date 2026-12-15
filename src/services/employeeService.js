@@ -542,16 +542,19 @@ async function addFullEmployeeUsingConnection(conn, data, options = {}) {
 }
 
 exports.addFullEmployee = async (data, options = {}) => {
-  const requiredFields = [
-    "first_name",
-    "last_name",
-    "email",
-    "phone_number",
-    "dob",
-    "role",
-    "aadhaar_number",
-    "pan_number",
-  ];
+  const isSystemAccount = isSystemAccountRole(data.role);
+  const requiredFields = isSystemAccount
+    ? ["first_name", "last_name", "email", "role"]
+    : [
+        "first_name",
+        "last_name",
+        "email",
+        "phone_number",
+        "dob",
+        "role",
+        "aadhaar_number",
+        "pan_number",
+      ];
 
   const missing = requiredFields.filter(
     (f) => !data[f] || String(data[f]).trim() === "",

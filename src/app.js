@@ -529,7 +529,7 @@ app.use((req, res, next) => {
         "[startup] profileMissingNotifier: DB did not become ready — job not scheduled",
       );
     })();
- app.use(
+    app.use(
       "/store-images",
       express.static(STORE_UPLOAD_DIR),
       express.static(path.resolve(__dirname, "../storeuploads")),
