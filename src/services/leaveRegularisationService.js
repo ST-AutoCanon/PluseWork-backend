@@ -340,6 +340,38 @@ function normalizeRole(role) {
     .trim();
 }
 
+async function findExistingRequestForDate({
+  employeeId,
+  orgId,
+  regularisationType,
+  dateKey,
+  excludeRequestId = null,
+}) {
+  const [rows] = await queryTenant(
+    orgId,
+    LEAVE_REGULARISATION_QUERIES.GET_EXISTING_REQUEST_BY_DATE_AND_TYPE,
+    [
+      employeeId,
+      orgId,
+      regularisationType,
+      dateKey,
+      dateKey,
+      excludeRequestId,
+      excludeRequestId,
+    ],
+  );
+  return rows?.[0] || null;
+}
+
+async function getEmployeeJoiningDate(employeeId, orgId) {
+  const [rows] = await queryTenant(
+    orgId,
+    LEAVE_REGULARISATION_QUERIES.GET_EMPLOYEE_JOINING_DATE,
+    [employeeId, orgId],
+  );
+  return extractDateKey(rows?.[0]?.joining_date);
+}
+
 async function getEligibleDates({
   employeeId,
   orgId,
@@ -372,6 +404,20 @@ async function getEligibleDates({
       status: 400,
       message: rangeCheck.message,
     };
+  }
+
+  let joiningDate = null;
+  if (reason === "missed_apply_leave") {
+    try {
+      joiningDate = await getEmployeeJoiningDate(employeeId, orgId);
+    } catch (err) {
+      console.error("[getEligibleDates] joining date query failed:", err);
+      return {
+        success: false,
+        status: 500,
+        message: "Failed to validate employee date of joining.",
+      };
+    }
   }
 
   let attendanceRows = [];
@@ -465,21 +511,22 @@ async function getEligibleDates({
   }
 
   const eligibleDates = getDateRange(fromDate, toDate).filter((dateKey) =>
-    evaluateDateForReason(
-      dateKey,
-      reason,
-      attendanceMap,
-      leaveSet,
-      holidaySet,
-      {
-        punchInStart,
-        bufferMinutes,
-        requiredDailyMinutes,
-        allowedLateStreaks,
-        streakPeriod,
-        lateDates,
-      },
-    ),
+    (!joiningDate || dateKey >= joiningDate) &&
+      evaluateDateForReason(
+        dateKey,
+        reason,
+        attendanceMap,
+        leaveSet,
+        holidaySet,
+        {
+          punchInStart,
+          bufferMinutes,
+          requiredDailyMinutes,
+          allowedLateStreaks,
+          streakPeriod,
+          lateDates,
+        },
+      ),
   );
 
   // FIXED DEBUG LOG (inside function)
@@ -652,22 +699,24 @@ async function submitRegularisation({
     }
   }
 
+  for (const dateKey of cleanDates) {
+    const existing = await findExistingRequestForDate({
+      employeeId,
+      orgId,
+      regularisationType: reason,
+      dateKey,
+    });
+    if (existing) {
+      return {
+        success: false,
+        status: 409,
+        message: `A ${reason} request already exists for ${dateKey}.`,
+      };
+    }
+  }
+
   const sortedDates = [...cleanDates].sort();
   const primaryDate = sortedDates[0];
-
-  const [existingRows] = await queryTenant(
-    orgId,
-    LEAVE_REGULARISATION_QUERIES.GET_EXISTING_REQUEST_BY_PRIMARY_DATE,
-    [employeeId, orgId, reason, primaryDate],
-  );
-
-  if (existingRows && existingRows.length > 0) {
-    return {
-      success: false,
-      status: 409,
-      message: "A regularisation request already exists for this date.",
-    };
-  }
 
   try {
     const [insertResult] = await queryTenant(
@@ -780,7 +829,11 @@ async function getRegularisationRequests({
     return { sql, params: baseParams.concat(filterParams) };
   };
 
-  if (normalizedScope === "all" || normalizedRole === "admin") {
+  if (
+    normalizedScope === "all" ||
+    normalizedRole === "admin" ||
+    normalizedRole === "ceo"
+  ) {
     let sql = LEAVE_REGULARISATION_QUERIES.GET_ALL_REGULARISATION_REQUESTS;
     const final = applyFilters(sql, [orgId]);
     const [rows] = await queryTenant(orgId, final.sql, final.params);
@@ -868,6 +921,7 @@ async function updateRegularisationRequest({
 
   const approverRoles = [
     "admin",
+    "ceo",
     "hr",
     "manager",
     "supervisor",
@@ -939,6 +993,58 @@ async function updateRegularisationRequest({
       };
     }
 
+    const reason = String(regularisationType || "").trim();
+    if (!validateReason(reason)) {
+      return {
+        success: false,
+        status: 400,
+        message: "Invalid regularisation type.",
+      };
+    }
+
+    if (reason === "missed_apply_leave") {
+      let joiningDate;
+      try {
+        joiningDate = await getEmployeeJoiningDate(employeeId, orgId);
+      } catch (err) {
+        console.error(
+          "[updateRegularisationRequest] joining date query failed:",
+          err,
+        );
+        return {
+          success: false,
+          status: 500,
+          message: "Failed to validate employee date of joining.",
+        };
+      }
+
+      if (joiningDate && cleanDates.some((dateKey) => dateKey < joiningDate)) {
+        return {
+          success: false,
+          status: 400,
+          message:
+            "Selected dates cannot be before the employee's date of joining.",
+        };
+      }
+    }
+
+    for (const dateKey of cleanDates) {
+      const duplicate = await findExistingRequestForDate({
+        employeeId,
+        orgId,
+        regularisationType: reason,
+        dateKey,
+        excludeRequestId: id,
+      });
+      if (duplicate) {
+        return {
+          success: false,
+          status: 409,
+          message: `A ${reason} request already exists for ${dateKey}.`,
+        };
+      }
+    }
+
     const tableName = "leave_regularisation_requests";
     const canUseSelectedDatesJson = await hasColumn(
       orgId,
@@ -958,7 +1064,7 @@ async function updateRegularisationRequest({
 
     if (canUseRegularisationType) {
       setParts.push("regularisation_type = ?");
-      params.push(String(regularisationType || "").trim());
+      params.push(reason);
     }
 
     setParts.push("selected_dates = ?");
@@ -1006,7 +1112,7 @@ async function updateRegularisationRequest({
       message: "Regularisation request updated successfully.",
       data: {
         id,
-        regularisationType: String(regularisationType || "").trim(),
+        regularisationType: reason,
         selectedDates: cleanDates,
         primaryDate: primaryDate || cleanDates[0] || null,
         comment: String(comment || "").trim(),

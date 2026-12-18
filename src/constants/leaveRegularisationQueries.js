@@ -44,7 +44,17 @@ module.exports = {
     WHERE h.date BETWEEN ? AND ?
   `,
 
-  GET_EXISTING_REQUEST_BY_PRIMARY_DATE: `
+  GET_EMPLOYEE_JOINING_DATE: `
+    SELECT DATE_FORMAT(pr.joining_date, '%Y-%m-%d') AS joining_date
+    FROM employee_professional pr
+    JOIN employees e
+      ON e.employee_id = pr.employee_id
+    WHERE pr.employee_id = ?
+      AND e.org_id = ?
+    LIMIT 1
+  `,
+
+  GET_EXISTING_REQUEST_BY_DATE_AND_TYPE: `
     SELECT
       id,
       employee_id,
@@ -56,8 +66,9 @@ module.exports = {
     WHERE employee_id = ?
       AND org_id = ?
       AND regularisation_type = ?
-      AND primary_date = ?
+      AND (primary_date = ? OR JSON_CONTAINS(selected_dates, JSON_QUOTE(?)))
       AND status IN ('Pending', 'Approved')
+      AND (? IS NULL OR id <> ?)
     LIMIT 1
   `,
 
