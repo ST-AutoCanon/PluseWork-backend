@@ -20,6 +20,7 @@ const employeeTaskRoutes = require("./routes/employeeTaskUpdateRoutes");
 const weeklyTaskSupervisorRoutes = require("./routes/weekly_task_supervisor");
 const weekTaskRoutes = require("./routes/weekTaskRoutes");
 const reportsRoutes = require("./routes/reportRoutes");
+const emailReportRoutes = require("./routes/emailReportRoutes");
 const compensationRoutes = require("./routes/compensationRoutes");
 const assignCompensationRoutes = require("./routes/assignCompensationRoute");
 const employeeRoutesforsalarybreakup = require("./routes/compensationRoutes");
@@ -471,6 +472,18 @@ app.use((req, res, next) => {
     );
 
     cron.schedule(
+      "* * * * *",
+      async () => {
+        try {
+          await require("./services/emailReportService").runDueSchedules();
+        } catch (err) {
+          console.error("[cron] scheduled report email error:", err);
+        }
+      },
+      { timezone: "Asia/Kolkata" },
+    );
+
+    cron.schedule(
       "*/15 * * * *",
       async () => {
         try {
@@ -541,6 +554,7 @@ app.use((req, res, next) => {
     app.use("/api", require("./routes/mailProvisioningRoutes"));
     app.use("/api", configRoutes);
     app.use("/api/report", reportsRoutes);
+    app.use("/api/email-reports", emailReportRoutes);
     app.use("/api/org", visibilityRoutes);
     app.use("/api/weekly_task_supervisor", weeklyTaskSupervisorRoutes);
     app.use("/api/week_tasks", weekTaskRoutes);
