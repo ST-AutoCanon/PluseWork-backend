@@ -21,6 +21,8 @@ const weeklyTaskSupervisorRoutes = require("./routes/weekly_task_supervisor");
 const weekTaskRoutes = require("./routes/weekTaskRoutes");
 const reportsRoutes = require("./routes/reportRoutes");
 const compensationRoutes = require("./routes/compensationRoutes");
+const emailReportRoutes = require("./routes/emailReportRoutes");
+
 const assignCompensationRoutes = require("./routes/assignCompensationRoute");
 const employeeRoutesforsalarybreakup = require("./routes/compensationRoutes");
 const overtimeRoutes = require("./routes/assignCompensationRoute");
@@ -456,7 +458,17 @@ app.use((req, res, next) => {
       },
       { timezone: "Asia/Kolkata" },
     );
-
+    cron.schedule(
+      "* * * * *",
+      async () => {
+        try {
+          await require("./services/emailReportService").runDueSchedules();
+        } catch (err) {
+          console.error("[cron] scheduled report email error:", err);
+        }
+      },
+      { timezone: "Asia/Kolkata" },
+    );
     cron.schedule(
       "00 12 * * *",
       async () => {
@@ -529,7 +541,7 @@ app.use((req, res, next) => {
         "[startup] profileMissingNotifier: DB did not become ready — job not scheduled",
       );
     })();
- app.use(
+    app.use(
       "/store-images",
       express.static(STORE_UPLOAD_DIR),
       express.static(path.resolve(__dirname, "../storeuploads")),
@@ -544,6 +556,7 @@ app.use((req, res, next) => {
     app.use("/api/org", visibilityRoutes);
     app.use("/api/weekly_task_supervisor", weeklyTaskSupervisorRoutes);
     app.use("/api/week_tasks", weekTaskRoutes);
+    app.use("/api/email-reports", emailReportRoutes);
     app.use("/api/tasks", taskRoutes);
     app.use("/api/messages", taskMessagesRoutes);
     app.use("/api/supervisor", supervisorRoutes);

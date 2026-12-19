@@ -1,10 +1,6 @@
 const reportService = require("../services/reportIndex");
 const LeavePolicyService = require("../services/leavePolicyService");
-const {
-  coerceToString,
-  fetchRows,
-  mapWithConcurrency,
-} = require("../services/reportUtils");
+const { coerceToString, fetchRows } = require("../services/reportUtils");
 const {
   parseDates,
   isPreviewRequest,
@@ -34,6 +30,21 @@ function resolveLeaveReportPolicyRange(
     startDate: requestedStart || policyStart,
     endDate: requestedEnd || currentDate,
   };
+}
+
+async function mapWithConcurrency(items, limit, mapper) {
+  const results = new Array(items.length);
+  let nextIndex = 0;
+  const workerCount = Math.min(limit, items.length);
+  await Promise.all(
+    Array.from({ length: workerCount }, async () => {
+      while (nextIndex < items.length) {
+        const index = nextIndex++;
+        results[index] = await mapper(items[index], index);
+      }
+    }),
+  );
+  return results;
 }
 
 function tryParseCandidate(raw) {
@@ -375,8 +386,6 @@ async function getEmployeesForLeaveSummary(
   departmentId,
   managerEmpId,
   managedDeptIds,
-  policyStartDate,
-  policyEndDate,
 ) {
   const conditions = [];
   const params = [];
@@ -405,12 +414,6 @@ async function getEmployeesForLeaveSummary(
     conditions.push("pr.supervisor_id = ?");
     params.push(managerEmpId);
   }
-  if (policyStartDate && policyEndDate) {
-    conditions.push(
-      "(LOWER(COALESCE(e.status, '')) <> 'inactive' OR (exit_req.hr_final_lwd >= ? AND exit_req.hr_final_lwd <= ?))",
-    );
-    params.push(policyStartDate, policyEndDate);
-  }
 
   const whereClause = conditions.length
     ? `WHERE ${conditions.join(" AND ")}`
@@ -422,22 +425,6 @@ async function getEmployeesForLeaveSummary(
        COALESCE(d.name, '') AS department_name
      FROM employees e
      LEFT JOIN employee_professional pr ON e.employee_id = pr.employee_id
-     LEFT JOIN (
-       SELECT exit_request.employee_id, exit_request.org_id, exit_request.hr_final_lwd
-       FROM employee_exit_requests1 exit_request
-       INNER JOIN (
-         SELECT org_id, employee_id, MAX(id) AS latest_id
-         FROM employee_exit_requests1
-         WHERE final_outcome = 'RESIGNED'
-           AND hr_final_lwd IS NOT NULL
-         GROUP BY org_id, employee_id
-       ) latest_exit
-         ON latest_exit.org_id = exit_request.org_id
-         AND latest_exit.employee_id = exit_request.employee_id
-         AND latest_exit.latest_id = exit_request.id
-     ) exit_req
-       ON exit_req.employee_id = e.employee_id
-       AND exit_req.org_id = e.org_id
      LEFT JOIN departments d ON pr.department_id = d.id
      ${whereClause}
      ORDER BY employee_name ASC`,
@@ -550,15 +537,9 @@ async function downloadLeavesReport(req, res) {
       }
     }
 
-    const leavePolicies = await LeavePolicyService.getAllPolicies(getOrgId());
-    const latestPolicy = [...leavePolicies]
-      .filter((policy) => policy?.year_start)
-      .sort((a, b) =>
-        String(b.year_start).localeCompare(String(a.year_start)),
-      )[0];
     const policyRange = resolveLeaveReportPolicyRange(
       { startDate, endDate },
-      leavePolicies,
+      await LeavePolicyService.getAllPolicies(getOrgId()),
     );
     startDate = policyRange.startDate;
     endDate = policyRange.endDate;
@@ -682,8 +663,6 @@ async function downloadLeavesReport(req, res) {
       departmentIdQuery,
       managerEmpId,
       managedDeptIds,
-      latestPolicy?.year_start,
-      latestPolicy?.year_end,
     );
     const employeeList = Array.isArray(employees) ? employees : [];
     const eligibleEmployeeIds = new Set(
@@ -717,14 +696,18 @@ async function downloadLeavesReport(req, res) {
       );
       if (leaveApplication === "not applied leaves") rows = [];
 
+      const needsLeaveBalances =
+        !Array.isArray(fields) || fields.includes("leave_balance_summary");
       const summaryRows = await mapWithConcurrency(
         noApplicationEmployees,
-        8,
+        4,
         async (employee) => {
-          const balances = await LeavePolicyService.getLeaveBalance(
-            employee.employee_id,
-            getOrgId(),
-          );
+          const balances = needsLeaveBalances
+            ? await LeavePolicyService.getLeaveBalance(
+                employee.employee_id,
+                getOrgId(),
+              )
+            : [];
           const row = {
             leave_id: "",
             employee_id: employee.employee_id,
@@ -732,8 +715,9 @@ async function downloadLeavesReport(req, res) {
             department_name: employee.department_name,
             leave_type: "",
             H_F_day: "",
-            leave_balance_summary:
-              reportService.formatLeaveBalanceSummary(balances),
+            leave_balance_summary: needsLeaveBalances
+              ? reportService.formatLeaveBalanceSummary(balances)
+              : "",
             start_date: "",
             end_date: "",
             status: "Not Applied",
