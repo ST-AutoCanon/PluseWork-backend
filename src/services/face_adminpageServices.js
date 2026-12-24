@@ -26,6 +26,15 @@ const getLastPunchRecordByEmpId = async (employeeId, orgId) => {
   return rows[0] || null; 
 };
 
+const getTodaysPunches = async (orgId) => {
+  if (!orgId) throw new Error("orgId is required for getTodaysPunches");
+
+  const tenantPool = await getTenantPoolByOrgId(orgId);
+  const [rows] = await tenantPool.execute(queries.GET_TODAYS_PUNCHES);
+
+  return rows || [];
+};
+
 const insertPunchIn = async (
   employeeId,
   punchinTime,
@@ -75,6 +84,7 @@ const updatePunchOut = async (
 module.exports = {
   getAllFaces,
   getLastPunchRecordByEmpId,
+  getTodaysPunches,
   insertPunchIn,
   updatePunchOut,
 };
