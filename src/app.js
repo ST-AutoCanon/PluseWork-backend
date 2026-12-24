@@ -22,7 +22,6 @@ const weekTaskRoutes = require("./routes/weekTaskRoutes");
 const reportsRoutes = require("./routes/reportRoutes");
 const emailReportRoutes = require("./routes/emailReportRoutes");
 const compensationRoutes = require("./routes/compensationRoutes");
-const emailReportRoutes = require("./routes/emailReportRoutes");
 
 const assignCompensationRoutes = require("./routes/assignCompensationRoute");
 const employeeRoutesforsalarybreakup = require("./routes/compensationRoutes");
