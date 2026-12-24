@@ -116,6 +116,7 @@ const moment = require("moment");
 const {
   getAllFaces,
   getLastPunchRecordByEmpId,
+  getTodaysPunches,
   insertPunchIn,
   updatePunchOut,
 } = require("../services/face_adminpageServices");
@@ -225,7 +226,22 @@ const getFaceData = async (req, res) => {
   }
 };
 
+// GET /face-punch/today
+const getTodaysFacePunches = async (req, res) => {
+  try {
+    const orgId = resolveOrgId(req);
+    if (!orgId) return res.status(400).json({ message: "Missing orgId" });
+
+    const punches = await getTodaysPunches(orgId);
+    return res.json({ punches });
+  } catch (err) {
+    console.error("❌ Get today's face punches error:", err);
+    return res.status(500).json({ message: "Internal server error" });
+  }
+};
+
 module.exports = {
   handleFacePunch,
   getFaceData,
+  getTodaysFacePunches,
 };
