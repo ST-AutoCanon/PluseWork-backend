@@ -225,13 +225,18 @@ async function ensureSubcategorySchema(pool, orgId) {
       );
       await ensureColumn(
         "store_products",
+        "delivery_origin_state",
+        "VARCHAR(100) NULL",
+      );
+      await ensureColumn(
+        "store_products",
         "delivery_pricing_mode",
-        "ENUM('quantity','distance','distance_quantity','pincode_area','city_state_quantity') NULL",
+        "ENUM('quantity','distance','distance_quantity','pincode_area','city_state_quantity','in_out_state_quantity') NULL",
       );
       await pool.query(
         `ALTER TABLE store_products
          MODIFY delivery_pricing_mode
-           ENUM('quantity','distance','distance_quantity','pincode_area','city_state_quantity') NULL`,
+           ENUM('quantity','distance','distance_quantity','pincode_area','city_state_quantity','in_out_state_quantity') NULL`,
       );
       await ensureColumn(
         "store_products",
@@ -573,6 +578,13 @@ function normalizeDeliveryDestination(value) {
     .trim()
     .toLowerCase()
     .replace(/[^\p{L}\p{N}]+/gu, " ");
+}
+
+function normalizeDeliveryZone(value) {
+  return String(value || "")
+    .trim()
+    .toLowerCase()
+    .replace(/[\s-]+/g, "_");
 }
 
 function assertAffected(result, message) {
@@ -1189,6 +1201,7 @@ async function getProducts(orgId, includeInactive = false) {
             p.stock_quantity AS stock, p.status,
             p.online_available AS onlineAvailable,
             p.delivery_origin_pincode AS deliveryOriginPincode,
+            p.delivery_origin_state AS deliveryOriginState,
             p.delivery_pricing_mode AS deliveryPricingMode,
             p.delivery_office_charge AS deliveryOfficeCharge,
             p.delivery_over_max_charge AS deliveryOverMaxCharge,
@@ -1344,6 +1357,7 @@ async function saveProduct(orgId, data, actorId, productId) {
     locationIds = [],
     onlineAvailable = true,
     deliveryPricingMode = null,
+    deliveryOriginState = null,
     deliveryBands = [],
     deliveryOverMaxCharge = null,
     deliveryOriginPincode = null,
@@ -1376,6 +1390,12 @@ async function saveProduct(orgId, data, actorId, productId) {
     deliveryOriginPincode === ""
       ? null
       : String(deliveryOriginPincode).trim();
+  const normalizedDeliveryOriginState =
+    deliveryOriginState === null ||
+    deliveryOriginState === undefined ||
+    deliveryOriginState === ""
+      ? null
+      : String(deliveryOriginState).trim();
   const normalizedGstApplicable =
     gstApplicable === true || gstApplicable === 1 || gstApplicable === "1";
   const normalizeCharge = (value) =>
@@ -1386,13 +1406,13 @@ async function saveProduct(orgId, data, actorId, productId) {
   const normalizedDeliveryBands = Array.isArray(deliveryBands)
     ? deliveryBands.map((band) => ({
         minItems:
-          ["quantity", "distance_quantity", "city_state_quantity"].includes(
+          ["quantity", "distance_quantity", "city_state_quantity", "in_out_state_quantity"].includes(
             normalizedDeliveryPricingMode,
           )
             ? Number(band.minItems)
             : null,
         maxItems:
-          ["quantity", "distance_quantity", "city_state_quantity"].includes(
+          ["quantity", "distance_quantity", "city_state_quantity", "in_out_state_quantity"].includes(
             normalizedDeliveryPricingMode,
           ) &&
           band.maxItems !== null &&
@@ -1401,11 +1421,15 @@ async function saveProduct(orgId, data, actorId, productId) {
             ? Number(band.maxItems)
             : null,
         deliveryCity:
-          normalizedDeliveryPricingMode === "city_state_quantity"
+          ["city_state_quantity", "in_out_state_quantity"].includes(
+            normalizedDeliveryPricingMode,
+          )
             ? String(band.deliveryCity || "").trim()
             : null,
         deliveryState:
-          normalizedDeliveryPricingMode === "city_state_quantity"
+          ["city_state_quantity", "in_out_state_quantity"].includes(
+            normalizedDeliveryPricingMode,
+          )
             ? String(band.deliveryState || "").trim()
             : null,
         minDistanceKm:
@@ -1469,7 +1493,23 @@ async function saveProduct(orgId, data, actorId, productId) {
     ) ||
     (!normalizedOnlineAvailable && normalizedLocationIds.length === 0) ||
     (normalizedOnlineAvailable &&
-      normalizedDeliveryPricingMode !== "city_state_quantity") ||
+      !["city_state_quantity", "in_out_state_quantity"].includes(normalizedDeliveryPricingMode)) ||
+    (normalizedOnlineAvailable &&
+      normalizedDeliveryPricingMode === "in_out_state_quantity" &&
+      (!normalizedDeliveryOriginState ||
+        normalizedDeliveryOriginState.length > 100 ||
+        !normalizedDeliveryBands?.length ||
+        normalizedDeliveryBands.some(
+          (band) =>
+            !["in_state", "out_of_state"].includes(normalizeDeliveryZone(band.deliveryState)) ||
+           !Number.isSafeInteger(band.minItems) ||
+           band.minItems < 1 ||
+           (band.maxItems !== null &&
+             (!Number.isSafeInteger(band.maxItems) ||
+               band.maxItems < band.minItems)) ||
+            !Number.isFinite(band.charge) ||
+            band.charge < 0,
+        ))) ||
     (normalizedOnlineAvailable &&
       ["distance", "distance_quantity"].includes(
         normalizedDeliveryPricingMode,
@@ -1566,6 +1606,40 @@ async function saveProduct(orgId, data, actorId, productId) {
     );
     error.status = 400;
     throw error;
+  }
+  if (
+    normalizedOnlineAvailable &&
+    normalizedDeliveryPricingMode === "in_out_state_quantity"
+  ) {
+    const bandsByZone = new Map();
+    for (const band of normalizedDeliveryBands) {
+      const zone = normalizeDeliveryZone(band.deliveryState);
+      const zoneBands = bandsByZone.get(zone) || [];
+      zoneBands.push(band);
+      bandsByZone.set(zone, zoneBands);
+    }
+    const invalidZone = ["in_state", "out_of_state"].some((zone) => {
+      const zoneBands = bandsByZone.get(zone) || [];
+      if (!zoneBands.length) return true;
+      zoneBands.sort((left, right) => left.minItems - right.minItems);
+      return (
+        zoneBands[0].minItems !== 1 ||
+        zoneBands[zoneBands.length - 1].maxItems !== null ||
+        zoneBands.some(
+          (band, index) =>
+            index < zoneBands.length - 1 &&
+            (band.maxItems === null ||
+              zoneBands[index + 1].minItems !== band.maxItems + 1),
+        )
+      );
+    });
+    if (invalidZone) {
+      const error = new Error(
+        "Each in-state and out-of-state quantity rate needs bands starting at 1, without gaps, and ending unlimited",
+      );
+      error.status = 400;
+      throw error;
+    }
   }
   if (
     normalizedOnlineAvailable &&
@@ -1792,6 +1866,7 @@ async function saveProduct(orgId, data, actorId, productId) {
              price = ?, offer_price = ?, offer_percentage = ?, stock_quantity = ?, status = ?,
              online_available = ?,
              delivery_pricing_mode = ?, delivery_origin_pincode = ?,
+             delivery_origin_state = ?,
              delivery_office_charge = ?, delivery_over_max_charge = ?,
              delivery_remote_min_distance_km = ?,
              delivery_same_city_charge = ?, delivery_nearby_city_charge = ?,
@@ -1818,6 +1893,10 @@ async function saveProduct(orgId, data, actorId, productId) {
             normalizedDeliveryPricingMode,
           )
             ? normalizedDeliveryOriginPincode
+            : null,
+          normalizedOnlineAvailable &&
+          normalizedDeliveryPricingMode === "in_out_state_quantity"
+            ? normalizedDeliveryOriginState
             : null,
           normalizedOnlineAvailable &&
           ["distance", "distance_quantity"].includes(
@@ -1851,12 +1930,13 @@ async function saveProduct(orgId, data, actorId, productId) {
          (category_id, subcategory_id, product_name, description, sku, price, offer_price,
           offer_percentage, stock_quantity, status, online_available,
           delivery_pricing_mode, delivery_origin_pincode,
+          delivery_origin_state,
           delivery_office_charge, delivery_over_max_charge,
           delivery_remote_min_distance_km, delivery_same_city_charge,
           delivery_nearby_city_charge, delivery_other_district_charge,
           delivery_other_state_charge, delivery_remote_charge, gst_applicable,
           gst_percentage, payment_scanner_image, created_by)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
         [
           categoryId,
           savedSubcategoryId,
@@ -1875,6 +1955,10 @@ async function saveProduct(orgId, data, actorId, productId) {
             normalizedDeliveryPricingMode,
           )
             ? normalizedDeliveryOriginPincode
+            : null,
+          normalizedOnlineAvailable &&
+          normalizedDeliveryPricingMode === "in_out_state_quantity"
+            ? normalizedDeliveryOriginState
             : null,
           normalizedOnlineAvailable &&
           ["distance", "distance_quantity"].includes(
@@ -2144,30 +2228,48 @@ async function calculateConfiguredDeliveryCharge(
   }
   const city = normalizeDeliveryDestination(destinationCity);
   const state = normalizeDeliveryDestination(destinationState);
-  if (!city || !state) {
-    const error = new Error("Enter a city and state to calculate delivery pricing.");
+  if (!state) {
+    const error = new Error("Enter a state to calculate delivery pricing.");
     error.status = 400;
     throw error;
   }
   let cityStateTotal = 0;
   for (const line of lines) {
     const productName = line.product_name || line.productName;
-    if (line.deliveryPricingMode !== "city_state_quantity") {
+    if (!["city_state_quantity", "in_out_state_quantity"].includes(line.deliveryPricingMode)) {
       const error = new Error(
-        `Configure city/state quantity delivery rates for ${productName} before checkout.`,
+        `Configure delivery rates for ${productName} before checkout.`,
       );
       error.status = 400;
       throw error;
     }
     const quantity = Number(line.quantity);
     const productBands = bandsByProduct.get(Number(line.product_id)) || [];
-    const band = productBands.find(
-      (candidate) =>
-        normalizeDeliveryDestination(candidate.deliveryCity) === city &&
-        normalizeDeliveryDestination(candidate.deliveryState) === state &&
-        Number(candidate.minItems) <= quantity &&
-        (candidate.maxItems === null || Number(candidate.maxItems) >= quantity),
-    );
+    let band;
+    if (line.deliveryPricingMode === "in_out_state_quantity") {
+      const originState = normalizeDeliveryDestination(line.deliveryOriginState);
+      if (!originState) {
+        const error = new Error(`Configure the origin state for ${productName} before checkout.`);
+        error.status = 400;
+        throw error;
+      }
+      const zone = originState === state ? "in_state" : "out_of_state";
+      band = productBands.find(
+        (candidate) =>
+          normalizeDeliveryZone(candidate.deliveryState) === zone &&
+          Number(candidate.minItems) <= quantity &&
+          (candidate.maxItems === null ||
+            Number(candidate.maxItems) >= quantity),
+      );
+    } else {
+      band = productBands.find(
+        (candidate) =>
+          normalizeDeliveryDestination(candidate.deliveryCity) === city &&
+          normalizeDeliveryDestination(candidate.deliveryState) === state &&
+          Number(candidate.minItems) <= quantity &&
+          (candidate.maxItems === null || Number(candidate.maxItems) >= quantity),
+      );
+    }
     if (!band || !Number.isFinite(Number(band.charge))) {
       const error = new Error(
         `No delivery rate is configured for ${productName} in ${destinationCity}, ${destinationState} for ${quantity} item(s). Ask the store administrator to configure it.`,
@@ -2219,6 +2321,7 @@ async function getDeliveryQuote(orgId, data) {
     `SELECT p.product_id AS productId, p.product_name AS productName,
             p.delivery_pricing_mode AS deliveryPricingMode,
             p.delivery_origin_pincode AS deliveryOriginPincode,
+            p.delivery_origin_state AS deliveryOriginState,
             p.delivery_office_charge AS deliveryOfficeCharge,
             p.delivery_over_max_charge AS deliveryOverMaxCharge,
             p.delivery_remote_min_distance_km AS deliveryRemoteMinDistanceKm,
@@ -2254,6 +2357,7 @@ async function getDeliveryQuote(orgId, data) {
     quantity: quantities.get(Number(product.productId)),
     deliveryPricingMode: product.deliveryPricingMode,
     deliveryOriginPincode: product.deliveryOriginPincode,
+    deliveryOriginState: product.deliveryOriginState,
     deliveryOfficeCharge: product.deliveryOfficeCharge,
     deliveryOverMaxCharge: product.deliveryOverMaxCharge,
     deliveryRemoteMinDistanceKm: product.deliveryRemoteMinDistanceKm,
@@ -2350,6 +2454,7 @@ async function createRequest(orgId, employeeId, data) {
               p.online_available AS onlineAvailable,
               p.delivery_pricing_mode AS deliveryPricingMode,
               p.delivery_origin_pincode AS deliveryOriginPincode,
+              p.delivery_origin_state AS deliveryOriginState,
               p.delivery_office_charge AS deliveryOfficeCharge,
               p.delivery_over_max_charge AS deliveryOverMaxCharge,
               p.delivery_remote_min_distance_km AS deliveryRemoteMinDistanceKm,
@@ -2446,6 +2551,7 @@ async function createRequest(orgId, employeeId, data) {
         ...item,
         deliveryPricingMode: item.deliveryPricingMode,
         deliveryOriginPincode: item.deliveryOriginPincode,
+        deliveryOriginState: item.deliveryOriginState,
         deliveryOfficeCharge: item.deliveryOfficeCharge,
         deliveryOverMaxCharge: item.deliveryOverMaxCharge,
         deliveryRemoteMinDistanceKm: item.deliveryRemoteMinDistanceKm,
