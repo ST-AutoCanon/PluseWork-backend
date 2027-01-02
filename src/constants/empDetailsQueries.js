@@ -148,11 +148,12 @@ module.exports = {
     work_location_id,
     work_location_detail,
     supervisor_id,
+    support_account_id,
     salary,
     total_experience_months,
     total_experience_text,
     resume_url
-  ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+  ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
 `,
 
   UPDATE_EMPLOYEE_PRO: `
@@ -166,6 +167,7 @@ module.exports = {
          work_location_id = ?,
          work_location_detail = ?,
          supervisor_id = ?,
+         support_account_id = ?,
          salary = ?,
          total_experience_months = ?,
          total_experience_text = ?,
@@ -269,7 +271,7 @@ SELECT
   pr.sub_org_id, pr.employee_type,
   DATE_FORMAT(pr.joining_date,'%Y-%m-%d') AS joining_date,
   pr.role, pr.department_id, d.name AS department,
-  pr.position, pr.supervisor_id,
+  pr.position, pr.supervisor_id, pr.support_account_id,
   pr.work_location_id,
   wl.name AS work_location,
   pr.work_location_detail,
