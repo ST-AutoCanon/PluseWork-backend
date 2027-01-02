@@ -86,7 +86,8 @@ CREATE TABLE IF NOT EXISTS employee_professional (
   resume_url VARCHAR(500),
   joining_date DATE,
   work_location_id INT NULL AFTER sub_org_id,
-  work_location_detail VARCHAR(255) NULL
+  work_location_detail VARCHAR(255) NULL,
+  support_account_id VARCHAR(20) NULL
 );
 
 CREATE TABLE IF NOT EXISTS employee_education (
