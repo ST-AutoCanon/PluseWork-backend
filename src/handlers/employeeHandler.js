@@ -166,6 +166,13 @@ const resolveOrgIdFromReq = (req) => {
   return header || body || query || null;
 };
 
+const canAssignSupportAccount = (req) =>
+  ["admin", "hr", "human resources"].includes(
+    String(req.session?.user?.role || "")
+      .trim()
+      .toLowerCase(),
+  );
+
 exports.bulkAddEmployees = async (req, res) => {
   if (!req.file) {
     return res
@@ -285,6 +292,19 @@ exports.createFullEmployee = async (req, res) => {
   try {
     const data = { ...req.body };
     const raw = req.body || {};
+    if (
+      Object.prototype.hasOwnProperty.call(raw, "support_account_id") &&
+      !canAssignSupportAccount(req)
+    ) {
+      return res
+        .status(403)
+        .json(
+          ErrorHandler.generateErrorResponse(
+            403,
+            "Only Admin or HR can assign Support accounts.",
+          ),
+        );
+    }
 
     mapUploadedFilesToData(req, data);
 
@@ -364,10 +384,10 @@ exports.createFullEmployee = async (req, res) => {
   } catch (err) {
     console.error("[createFullEmployee] error:", err);
     return res
-      .status(500)
+      .status(err.status || 500)
       .json(
         ErrorHandler.generateErrorResponse(
-          500,
+          err.status || 500,
           err.message || "Failed to create employee.",
         ),
       );
@@ -379,6 +399,19 @@ exports.updateFullEmployee = async (req, res) => {
   try {
     const raw = req.body || {};
     const data = { employee_id: req.params.employeeId, ...raw };
+    if (
+      Object.prototype.hasOwnProperty.call(raw, "support_account_id") &&
+      !canAssignSupportAccount(req)
+    ) {
+      return res
+        .status(403)
+        .json(
+          ErrorHandler.generateErrorResponse(
+            403,
+            "Only Admin or HR can assign Support accounts.",
+          ),
+        );
+    }
 
     mapUploadedFilesToData(req, data);
 
@@ -432,10 +465,10 @@ exports.updateFullEmployee = async (req, res) => {
   } catch (err) {
     console.error("[updateFullEmployee] error:", err);
     return res
-      .status(500)
+      .status(err.status || 500)
       .json(
         ErrorHandler.generateErrorResponse(
-          500,
+          err.status || 500,
           err.message || "Failed to update employee.",
         ),
       );
@@ -620,6 +653,50 @@ exports.listUserRoles = async (req, res) => {
     return res
       .status(500)
       .json({ status: "error", message: "Failed to fetch roles" });
+  }
+};
+
+exports.listSupportAccounts = async (req, res) => {
+  const sessionUser = req.session?.user;
+  const role = String(sessionUser?.role || "")
+    .trim()
+    .toLowerCase();
+  if (!sessionUser) {
+    return res
+      .status(401)
+      .json(ErrorHandler.generateErrorResponse(401, "Not authenticated."));
+  }
+  if (!["admin", "hr", "human resources"].includes(role)) {
+    return res
+      .status(403)
+      .json(
+        ErrorHandler.generateErrorResponse(
+          403,
+          "Only Admin or HR can assign Support accounts.",
+        ),
+      );
+  }
+  if (!sessionUser.orgId) {
+    return res
+      .status(400)
+      .json(ErrorHandler.generateErrorResponse(400, "Organization is required."));
+  }
+
+  try {
+    const accounts = await employeeService.listSupportAccounts(
+      sessionUser.orgId,
+    );
+    return res.status(200).json({ status: "success", data: accounts });
+  } catch (err) {
+    console.error("listSupportAccounts error:", err);
+    return res
+      .status(500)
+      .json(
+        ErrorHandler.generateErrorResponse(
+          500,
+          "Failed to fetch Support accounts.",
+        ),
+      );
   }
 };
 
