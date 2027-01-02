@@ -30,6 +30,67 @@ async function getTenantPoolForOrgId(orgId) {
   return getTenantPool(dbName);
 }
 
+const supportAccountSchemaReady = new Map();
+
+async function ensureSupportAccountSchema(orgId, tenantPool) {
+  const key = String(orgId);
+  if (!supportAccountSchemaReady.has(key)) {
+    const schemaPromise = (async () => {
+      const [rows] = await tenantPool.query(
+        `SELECT COUNT(*) AS column_count
+         FROM information_schema.COLUMNS
+         WHERE TABLE_SCHEMA = DATABASE()
+           AND TABLE_NAME = 'employee_professional'
+           AND COLUMN_NAME = 'support_account_id'`,
+      );
+      if (Number(rows[0]?.column_count) === 0) {
+        try {
+          await tenantPool.query(
+            "ALTER TABLE employee_professional ADD COLUMN support_account_id VARCHAR(20) NULL",
+          );
+        } catch (error) {
+          if (error.code !== "ER_DUP_FIELDNAME") throw error;
+        }
+      }
+    })().catch((error) => {
+      supportAccountSchemaReady.delete(key);
+      throw error;
+    });
+    supportAccountSchemaReady.set(key, schemaPromise);
+  }
+  await supportAccountSchemaReady.get(key);
+}
+
+async function validateSupportAccountId(
+  conn,
+  orgId,
+  supportAccountId,
+  employeeId,
+) {
+  if (!supportAccountId) return null;
+
+  const [rows] = await conn.execute(
+    `SELECT e.employee_id
+     FROM employees e
+     JOIN employee_professional pr ON pr.employee_id = e.employee_id
+     WHERE e.employee_id = ?
+       AND e.org_id = ?
+       AND e.status = 'Active'
+       AND LOWER(TRIM(pr.role)) = 'support'
+       AND e.employee_id <> ?
+     LIMIT 1`,
+    [supportAccountId, orgId, employeeId || ""],
+  );
+  if (!rows.length) {
+    const error = new Error(
+      "Select an active Support account from this organization.",
+    );
+    error.status = 400;
+    throw error;
+  }
+  return supportAccountId;
+}
+
 async function ensureSystemAccountSequenceTable() {
   if (!systemAccountSequenceTableReady) {
     systemAccountSequenceTableReady = adminPool
@@ -229,6 +290,13 @@ async function resolveWorkLocation(conn, orgId, workLocationId, detail) {
 async function addFullEmployeeUsingConnection(conn, data, options = {}) {
   const resolvedOrg = data.org_id || data.orgId || data.organization_id || null;
   if (!resolvedOrg) throw new Error("org_id required for employee creation");
+
+  const supportAccountId = await validateSupportAccountId(
+    conn,
+    resolvedOrg,
+    String(data.support_account_id || "").trim(),
+    null,
+  );
 
   let org = null;
   let employeeId;
@@ -486,6 +554,7 @@ async function addFullEmployeeUsingConnection(conn, data, options = {}) {
     workLocation.id,
     workLocation.detail,
     data.supervisor_id || null,
+    supportAccountId,
     data.salary || null,
     data.total_experience_months || null,
     data.total_experience_text || null,
@@ -569,6 +638,7 @@ exports.addFullEmployee = async (data, options = {}) => {
   }
 
   const tenantPool = await getTenantPoolForOrgId(data.org_id);
+  await ensureSupportAccountSchema(data.org_id, tenantPool);
   const conn = await tenantPool.getConnection();
   try {
     await conn.beginTransaction();
@@ -682,6 +752,7 @@ exports.editFullEmployee = async (data) => {
   }
 
   const tenantPool = await getTenantPoolForOrgId(orgId);
+  await ensureSupportAccountSchema(orgId, tenantPool);
   const conn = await tenantPool.getConnection();
   try {
     await conn.beginTransaction();
@@ -690,6 +761,18 @@ exports.editFullEmployee = async (data) => {
 
     const [existingRows] = await conn.execute(queries.GET_FULL_EMPLOYEE, [eid]);
     const existing = existingRows && existingRows[0] ? existingRows[0] : {};
+    const supportAccountId = Object.prototype.hasOwnProperty.call(
+      data,
+      "support_account_id",
+    )
+      ? String(data.support_account_id || "").trim() || null
+      : existing.support_account_id || null;
+    await validateSupportAccountId(
+      conn,
+      orgId,
+      supportAccountId,
+      eid,
+    );
 
     try {
       const [[mailIdentity]] = await conn.execute(
@@ -1073,6 +1156,7 @@ exports.editFullEmployee = async (data) => {
       workLocation.id,
       workLocation.detail,
       pick("supervisor_id") || null,
+      supportAccountId,
       pick("salary") || null,
       pick("total_experience_months") || null,
       pick("total_experience_text") || null,
@@ -1181,6 +1265,7 @@ exports.getFullEmployee = async (employeeId, orgId) => {
   if (!orgId) throw new Error("orgId required");
 
   const tenantPool = await getTenantPoolForOrgId(orgId);
+  await ensureSupportAccountSchema(orgId, tenantPool);
   const [rows] = await tenantPool.query(queries.GET_FULL_EMPLOYEE, [
     employeeId,
   ]);
@@ -1212,6 +1297,63 @@ exports.getFullEmployee = async (employeeId, orgId) => {
   }
 
   return row;
+};
+
+exports.listSupportAccounts = async (orgId) => {
+  if (!orgId) throw new Error("orgId required");
+  const tenantPool = await getTenantPoolForOrgId(orgId);
+  await ensureSupportAccountSchema(orgId, tenantPool);
+  const [rows] = await tenantPool.execute(
+    `SELECT e.employee_id, CONCAT_WS(' ', e.first_name, e.middle_name, e.last_name) AS name, e.email
+     FROM employees e
+     JOIN employee_professional pr ON pr.employee_id = e.employee_id
+     WHERE e.org_id = ?
+       AND e.status = 'Active'
+       AND LOWER(TRIM(pr.role)) = 'support'
+     ORDER BY e.first_name, e.last_name, e.employee_id`,
+    [orgId],
+  );
+  return rows;
+};
+
+exports.getAssignedSupportAccount = async (employeeId, orgId) => {
+  if (!employeeId || !orgId) return null;
+  const tenantPool = await getTenantPoolForOrgId(orgId);
+  await ensureSupportAccountSchema(orgId, tenantPool);
+  const [rows] = await tenantPool.execute(
+    `SELECT
+       support.employee_id,
+       support.org_id AS Org_id,
+       CONCAT_WS(' ', support.first_name, support.middle_name, support.last_name) AS name,
+       support.email,
+       support.status,
+       personal.gender,
+       personal.photo_url,
+       professional.role,
+       professional.department_id,
+       department.name AS department,
+       professional.joining_date
+     FROM employees assigned
+     JOIN employee_professional assignment
+       ON assignment.employee_id = assigned.employee_id
+     JOIN employees support
+       ON support.employee_id = assignment.support_account_id
+     JOIN employee_professional professional
+       ON professional.employee_id = support.employee_id
+     LEFT JOIN employee_personal personal
+       ON personal.employee_id = support.employee_id
+     LEFT JOIN departments department
+       ON department.id = professional.department_id
+     WHERE assigned.employee_id = ?
+       AND assigned.org_id = ?
+       AND assigned.status = 'Active'
+       AND support.org_id = assigned.org_id
+       AND support.status = 'Active'
+       AND LOWER(TRIM(professional.role)) = 'support'
+     LIMIT 1`,
+    [employeeId, orgId],
+  );
+  return rows[0] || null;
 };
 
 exports.searchEmployees = async (search, fromDate, toDate, orgId) => {

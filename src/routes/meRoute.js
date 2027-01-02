@@ -85,6 +85,7 @@ router.get("/me", async (req, res) => {
     let orgPrefix = sessUser.orgPrefix ?? null;
 
     let joiningDate = sessUser.joining_date ?? sessUser.joiningDate ?? null;
+    let hasSupportAccount = Boolean(sessUser.hasSupportAccount);
 
     // STEP 4: Refresh profile information from the database.
     if (sessUser.employeeId && sessUser.orgId) {
@@ -114,6 +115,9 @@ router.get("/me", async (req, res) => {
           if (profile.joining_date) {
             joiningDate = profile.joining_date;
           }
+          hasSupportAccount =
+            !sessUser.isSupportAccountSwitch &&
+            Boolean(profile.support_account_id);
 
           // Keep session information synchronized.
           req.session.user.photo_url = photoUrl;
@@ -121,6 +125,7 @@ router.get("/me", async (req, res) => {
           req.session.user.department = department;
           req.session.user.joining_date = joiningDate;
           req.session.user.joiningDate = joiningDate;
+          req.session.user.hasSupportAccount = hasSupportAccount;
         }
 
         if (AUTH_DIAG_ENABLED) {
@@ -166,6 +171,8 @@ router.get("/me", async (req, res) => {
       location: sessUser.location ?? null,
       pincode: sessUser.pincode ?? null,
       isCommonLogin: Boolean(sessUser.isCommonLogin),
+      hasSupportAccount,
+      isSupportAccountSwitch: Boolean(sessUser.isSupportAccountSwitch),
       dashboard: {
         ...(sessUser.dashboard ?? {}),
         department,

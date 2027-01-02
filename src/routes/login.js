@@ -4,6 +4,7 @@ const LoginHandler = require("../handlers/loginHandler");
 
 router.post("/login", LoginHandler.login);
 router.post("/logout", LoginHandler.logout);
+router.post("/switch-support-account", LoginHandler.switchSupportAccount);
 router.get("/sidebar", LoginHandler.getSidebar);
 router.get("/mail/access", LoginHandler.getMailAccess);
 router.get("/salary-ranges", LoginHandler.getSalaryRanges);

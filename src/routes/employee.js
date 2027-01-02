@@ -57,6 +57,8 @@ router.get("/full/:employeeId", employeeHandler.getFullEmployee);
 
 router.get("/user_roles", employeeHandler.listUserRoles);
 
+router.get("/support-accounts", employeeHandler.listSupportAccounts);
+
 router.get("/admin/employees", employeeHandler.searchEmployees);
 
 router.get("/positions", employeeHandler.listPositions);
