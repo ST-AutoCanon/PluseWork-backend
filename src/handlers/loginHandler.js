@@ -802,6 +802,7 @@
 const bcrypt = require("bcrypt");
 const crypto = require("crypto");
 const LoginService = require("../services/loginService");
+const employeeService = require("../services/employeeService");
 const ErrorHandler = require("../utils/errorHandler");
 const { redisClient } = require("../lib/sessionStore");
 const {
@@ -1117,6 +1118,135 @@ class LoginHandler {
       return res
         .status(500)
         .json(ErrorHandler.generateErrorResponse(500, "Internal server error"));
+    }
+  }
+
+  static async switchSupportAccount(req, res) {
+    const session = req.session;
+    if (!session?.user) {
+      return res
+        .status(401)
+        .json(ErrorHandler.generateErrorResponse(401, "Not authenticated."));
+    }
+
+    try {
+      const action = req.body?.action;
+      if (action !== "switch" && action !== "return") {
+        return res
+          .status(400)
+          .json(
+            ErrorHandler.generateErrorResponse(
+              400,
+              "A valid Support account action is required.",
+            ),
+          );
+      }
+
+      if (action === "return") {
+        if (!session.supportSwitchOriginalUser) {
+          return res
+            .status(409)
+            .json(
+              ErrorHandler.generateErrorResponse(
+                409,
+                "This session is not using a switched Support account.",
+              ),
+            );
+        }
+        session.user = session.supportSwitchOriginalUser;
+        delete session.supportSwitchOriginalUser;
+        session.userRole = session.user.role;
+      } else {
+        if (session.supportSwitchOriginalUser) {
+          return res
+            .status(409)
+            .json(
+              ErrorHandler.generateErrorResponse(
+                409,
+                "This session is already using its assigned Support account.",
+              ),
+            );
+        }
+
+        const currentUser = session.user;
+        if (
+          currentUser.isCommonLogin ||
+          !currentUser.employeeId ||
+          !currentUser.orgId
+        ) {
+          return res
+            .status(403)
+            .json(
+              ErrorHandler.generateErrorResponse(
+                403,
+                "This account cannot switch to a Support account.",
+              ),
+            );
+        }
+
+        const supportAccount = await employeeService.getAssignedSupportAccount(
+          currentUser.employeeId,
+          currentUser.orgId,
+        );
+        if (!supportAccount) {
+          return res
+            .status(403)
+            .json(
+              ErrorHandler.generateErrorResponse(
+                403,
+                "No active Support account is assigned to this employee.",
+              ),
+            );
+        }
+
+        session.supportSwitchOriginalUser = { ...currentUser };
+        session.user = {
+          id: supportAccount.employee_id,
+          employeeId: supportAccount.employee_id,
+          role: supportAccount.role,
+          role_id: supportAccount.role_id || null,
+          orgId: supportAccount.Org_id,
+          orgPrefix: currentUser.orgPrefix || null,
+          name: supportAccount.name,
+          gender: supportAccount.gender || null,
+          photo_url: supportAccount.photo_url || null,
+          photoUrl: supportAccount.photo_url || null,
+          email: supportAccount.email || null,
+          department_id: supportAccount.department_id || null,
+          department: supportAccount.department || null,
+          isCommonLogin: false,
+          isSupportAccountSwitch: true,
+          hasSupportAccount: false,
+          location: null,
+          pincode: null,
+          dashboard: {
+            department: supportAccount.department || null,
+          },
+        };
+        session.userRole = supportAccount.role;
+      }
+
+      await new Promise((resolve, reject) => {
+        session.save((err) => (err ? reject(err) : resolve()));
+      });
+
+      return res.status(200).json({
+        status: "success",
+        message: {
+          employeeId: session.user.employeeId,
+          isSupportAccountSwitch: Boolean(session.user.isSupportAccountSwitch),
+        },
+      });
+    } catch (err) {
+      console.error("switchSupportAccount error:", err);
+      return res
+        .status(500)
+        .json(
+          ErrorHandler.generateErrorResponse(
+            500,
+            "Failed to switch Support account.",
+          ),
+        );
     }
   }
 
